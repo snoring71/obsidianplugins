@@ -3,9 +3,13 @@ filters:
     - note["base"] == link("Notes Database.base")
     - not:
         - file.inFolder("Templates")
+formulas:
+  Name: file.asLink(if(note.title, note.title, file.name))
 properties:
-  file.name:
+  formula.Name:
     displayName: Name
+  file.name:
+    displayName: File name
   Status:
     displayName: Status
   Sub-topic:
@@ -44,13 +48,17 @@ views:
     sort:
       - property: Date
         direction: DESC
-    defaultIcon: sticky-note
+      - property: formula.Name
+        direction: DESC
+    limit: 20
     columnSize:
       file.name: 524
       note.Topic: 174
       note.Sub-topic: 151
       note.Status: 130
-      note.Date: 160
+      note.Date: 200
       note.Created: 200
       note.Task Board Item: 260
       note.Related: 200
+    indentProperties: false
+    defaultIcon: sticky-note
