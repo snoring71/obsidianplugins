@@ -1272,6 +1272,11 @@ function viewOptions() {
 // options below we hide its control and draw our own chips in the same row: typing offers values
 // already used on the board, and chips can be dragged into a new order (mouse, or long-press on touch).
 const ORDER_CHIP_OPTIONS = {
+  columnOrder: (view) => {
+    const s = view.settings();
+    const entries = ((view.data && view.data.data) || []).filter((e) => e && e.file instanceof obsidian.TFile);
+    return { values: entries.map((e) => asString(asList(view.fm(e.file)[s.columnKey])[0]) || NO_VALUE), prop: s.columnKey };
+  },
   laneOrder: (view) => {
     const s = view.settings();
     if (!s.laneId) return null;
@@ -1285,7 +1290,7 @@ function orderOptionLabels() {
   const walk = (items) => {
     for (const it of items) {
       if (it.type === "group") walk(it.items || []);
-      else if (ORDER_CHIP_OPTIONS[it.key]) out.set(it.displayName, it.key);
+      else if (ORDER_CHIP_OPTIONS[it.key]) out.set(it.displayName, { key: it.key, def: it.default || [] });
     }
   };
   walk(viewOptions());
@@ -1310,12 +1315,13 @@ class OrderChipSuggest extends obsidian.AbstractInputSuggest {
 }
 
 class OrderChipsEditor {
-  constructor(plugin, view, key, contentEl) {
+  constructor(plugin, view, key, contentEl, def = []) {
     this.plugin = plugin;
     this.app = plugin.app;
     this.view = view;
     this.key = key;
-    this.values = asList(view.cfg(key, [])).map(String);
+    // like Obsidian, show the option's default list until it has been set
+    this.values = asList(view.cfg(key, def)).map(String);
     this.pills = [];
     this.drag = null;
     this.native = contentEl.querySelector(".multi-select-container:not(.nk-order-chips)");
@@ -1598,18 +1604,19 @@ class OrderChipsPatcher {
     for (const menu of Array.from(this.menus)) {
       for (const row of menu.querySelectorAll(":scope .input-row")) {
         const label = row.querySelector(".input-row-label");
-        const key = label && this.labels.get(label.textContent);
-        if (!key) continue;
+        const opt = label && this.labels.get(label.textContent);
+        if (!opt) continue;
+        const key = opt.key;
         const content = row.querySelector(".input-row-content");
         if (!content || content.querySelector(".nk-order-chips")) continue;
-        const view = this.findView(content, key);
-        if (view) new OrderChipsEditor(this.plugin, view, key, content);
+        const view = this.findView(content, key, opt.def);
+        if (view) new OrderChipsEditor(this.plugin, view, key, content, opt.def);
       }
     }
   }
 
   // the Notion Kanban view this panel configures: the one shown in the active pane
-  findView(content, key) {
+  findView(content, key, def) {
     const views = [...this.plugin.kanbanViews].filter((v) => v.containerEl && v.containerEl.isConnected);
     if (views.length <= 1) return views[0] || null;
     const leaf = this.app.workspace.activeLeaf;
@@ -1618,7 +1625,7 @@ class OrderChipsPatcher {
     // several boards (e.g. embeds): match the values Obsidian is showing
     const shown = [...content.querySelectorAll(".multi-select-pill-content")].map((e) => e.textContent).join("\n");
     const pool = inLeaf.length ? inLeaf : views;
-    const match = pool.filter((v) => asList(v.cfg(key, [])).map(String).join("\n") === shown);
+    const match = pool.filter((v) => asList(v.cfg(key, def)).map(String).join("\n") === shown);
     return match.length === 1 ? match[0] : pool.find((v) => v.containerEl.isShown && v.containerEl.isShown()) || null;
   }
 }
