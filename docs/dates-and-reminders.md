@@ -27,7 +27,7 @@ Dates are plain text, so they still read fine without the plugin:
 | `@{2026-12-03 ⏰}` | date-only reminder: 9:00 AM that day |
 | `@{2026-12-03 ⏰ 1d}` | date-only reminder: 9:00 AM the day before (`1d`, `2d`, `1w`) |
 
-In Live Preview and Reading view the plugin shows each one as a chip, such as "@Tomorrow 9:00 AM". Reminders are
+In Live Preview and Reading view the plugin shows each one as a chip, such as "@Tomorrow 9:00 AM". Like Notion, nearby days show by name (weeks start on Sunday): "Last Wednesday" for up to a week back, "Friday" for later this week, and "Next Tuesday" for next week. Other dates show in full. When you type a day, `@tuesday` means this week's Tuesday even if it has passed, `@next tuesday` means next week's, and `@last tuesday` means last week's. Reminders are
 blue with a clock, and turn red once they've passed. Click a chip to open the date editor, which has a calendar,
 a time, "Include time", "Remind" and "Remove".
 

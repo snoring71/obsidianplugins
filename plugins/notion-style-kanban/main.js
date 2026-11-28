@@ -4756,6 +4756,15 @@ function dayWord(d, now) {
   if (diff === 0) return "Today";
   if (diff === 1) return "Tomorrow";
   if (diff === -1) return "Yesterday";
+  // Like Notion: days in last, this or next week (weeks start on Sunday) by name
+  const weekStart = obsidian.moment(now).startOf("day").subtract(obsidian.moment(now).day(), "days");
+  const weeks = Math.floor(d.clone().startOf("day").diff(weekStart, "days") / 7);
+  const name = WEEKDAY_FULL[d.day()];
+  const cap = name[0].toUpperCase() + name.slice(1);
+  // past days: "Last Wednesday" for up to a week back, so two days never share a name
+  if (diff < 0 && diff >= -7 && weeks >= -1) return "Last " + cap;
+  if (diff > 0 && weeks === 0) return cap;
+  if (diff > 0 && weeks === 1) return "Next " + cap;
   return d.format("MMMM D, YYYY");
 }
 
@@ -4841,19 +4850,12 @@ function parseNaturalDate(input, now) {
     }
     d = today.clone().add(sign * qty, u);
   } else if ((m = s.match(/^(next|this|last|coming)?\s*([a-z]+)$/)) && weekdayIndex(m[2]) >= 0 && (m[2].length >= 3 || m[1])) {
+    // Like Notion, weeks start on Sunday: "tuesday" is this week's Tuesday even if it has passed,
+    // "next tuesday" is next week's and "last tuesday" last week's.
     const wd = weekdayIndex(m[2]);
-    const cur = today.day();
-    if (m[1] === "last") {
-      let back = (cur - wd + 7) % 7 || 7;
-      d = today.clone().subtract(back, "days");
-    } else {
-      let ahead = (wd - cur + 7) % 7;
-      if (m[1] === "next") {
-        // "next wednesday": the Wednesday of next week (weeks start on Sunday)
-        const startNext = today.clone().add(7 - cur, "days");
-        d = startNext.clone().add(wd, "days");
-      } else d = today.clone().add(ahead, "days");
-    }
+    const weekStart = today.clone().subtract(today.day(), "days");
+    const shift = m[1] === "next" ? 7 : m[1] === "last" ? -7 : 0;
+    d = weekStart.clone().add(wd + shift, "days");
   } else if ((m = s.match(/^(next|last|this)\s+(week|month|year)$/))) {
     const sign = m[1] === "last" ? -1 : m[1] === "this" ? 0 : 1;
     d = today.clone().add(sign, m[2] + "s");
@@ -5215,7 +5217,7 @@ class DatePopover {
 
   position() {
     const r = this.anchor && this.anchor.isConnected ? this.anchor.getBoundingClientRect() : { left: window.innerWidth / 2 - 130, bottom: window.innerHeight / 3, top: window.innerHeight / 3 };
-    const w = 260, h = this.el.offsetHeight || 380;
+    const w = 320, h = this.el.offsetHeight || 380;
     this.el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + "px";
     const below = window.innerHeight - r.bottom;
     this.el.style.top = (below < h + 8 && r.top > h + 8 ? r.top - h - 4 : r.bottom + 4) + "px";
