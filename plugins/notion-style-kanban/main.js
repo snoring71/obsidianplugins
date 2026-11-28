@@ -193,6 +193,7 @@ class NotionKanbanView extends obsidian.BasesView {
   }
 
   onload() {
+    if (this.plugin.kanbanViews) this.plugin.kanbanViews.add(this);
     this.rootEl = this.containerEl.createDiv({ cls: "nk-root" });
     // Sub-tasks are usually filtered out of the board, so watch them directly.
     this.registerEvent(
@@ -209,6 +210,7 @@ class NotionKanbanView extends obsidian.BasesView {
   }
 
   onunload() {
+    if (this.plugin.kanbanViews) this.plugin.kanbanViews.delete(this);
     if (this.rootEl) this.rootEl.remove();
     this.rootEl = null;
   }
@@ -1263,6 +1265,362 @@ function viewOptions() {
       ],
     },
   ];
+}
+
+// ---------- order chips in the Configure view panel ----------
+// Obsidian draws "multitext" view options itself, with no suggestions and no reordering. For the
+// options below we hide its control and draw our own chips in the same row: typing offers values
+// already used on the board, and chips can be dragged into a new order (mouse, or long-press on touch).
+const ORDER_CHIP_OPTIONS = {
+  laneOrder: (view) => {
+    const s = view.settings();
+    if (!s.laneId) return null;
+    const entries = ((view.data && view.data.data) || []).filter((e) => e && e.file instanceof obsidian.TFile);
+    return { values: entries.map((e) => view.laneValue(e, view.fm(e.file), s)), prop: s.laneKey };
+  },
+};
+
+function orderOptionLabels() {
+  const out = new Map();
+  const walk = (items) => {
+    for (const it of items) {
+      if (it.type === "group") walk(it.items || []);
+      else if (ORDER_CHIP_OPTIONS[it.key]) out.set(it.displayName, it.key);
+    }
+  };
+  walk(viewOptions());
+  return out;
+}
+
+class OrderChipSuggest extends obsidian.AbstractInputSuggest {
+  constructor(app, inputEl, editor) {
+    super(app, inputEl);
+    this.editor = editor;
+  }
+  getSuggestions(query) {
+    const q = String(query || "").trim().toLowerCase();
+    return this.editor.suggestions().filter((v) => !q || v.toLowerCase().includes(q));
+  }
+  renderSuggestion(value, el) {
+    el.setText(value);
+  }
+  selectSuggestion(value) {
+    this.editor.add(value);
+  }
+}
+
+class OrderChipsEditor {
+  constructor(plugin, view, key, contentEl) {
+    this.plugin = plugin;
+    this.app = plugin.app;
+    this.view = view;
+    this.key = key;
+    this.values = asList(view.cfg(key, [])).map(String);
+    this.pills = [];
+    this.drag = null;
+    this.native = contentEl.querySelector(".multi-select-container:not(.nk-order-chips)");
+    if (this.native) this.native.style.display = "none";
+    const root = (this.rootEl = contentEl.createDiv({ cls: "multi-select-container nk-order-chips", attr: { tabIndex: -1 } }));
+    const input = (this.inputEl = root.createDiv({ cls: "multi-select-input", attr: { contentEditable: "true", tabIndex: 0 } }));
+    input.addEventListener("keydown", (ev) => {
+      if (ev.isComposing) return;
+      const text = input.innerText.trim();
+      if (ev.key === "Enter") {
+        if (this.suggestOpen()) return; // the suggestion list picks the highlighted value
+        ev.preventDefault();
+        if (text) this.add(text);
+      } else if (ev.key === "Backspace" && !text && this.values.length) {
+        ev.preventDefault();
+        this.pills[this.pills.length - 1].focus();
+      }
+    });
+    input.addEventListener("blur", () => {
+      const text = input.innerText.trim();
+      if (text) this.add(text, false);
+    });
+    root.addEventListener("click", (ev) => {
+      if (ev.target === root) input.focus();
+    });
+    this.suggest = new OrderChipSuggest(this.app, input, this);
+    this.renderPills();
+  }
+
+  suggestOpen() {
+    const el = this.suggest && this.suggest.suggestEl;
+    return !!(el && el.isConnected);
+  }
+
+  // values used on the board (A-Z, "No value" last), then any other defined select options
+  suggestions() {
+    let src;
+    try {
+      src = ORDER_CHIP_OPTIONS[this.key](this.view);
+    } catch (e) {
+      src = null;
+    }
+    if (!src || !src.values) return [];
+    const taken = new Set(this.values.map((v) => v.toLowerCase()));
+    const seen = new Set();
+    const out = [];
+    const push = (v) => {
+      v = String(v == null ? "" : v).trim();
+      const k = v.toLowerCase();
+      if (!v || seen.has(k) || taken.has(k)) return;
+      seen.add(k);
+      out.push(v);
+    };
+    const used = [...src.values].sort((a, b) => (a === NO_VALUE ? 1 : b === NO_VALUE ? -1 : a.localeCompare(b)));
+    used.forEach(push);
+    if (src.prop && this.plugin.schemas) {
+      let schema = null;
+      try {
+        schema = this.plugin.schemas.find(src.prop, this.view.boardBaseFile());
+      } catch (e) {}
+      if (schema && Array.isArray(schema.options)) schema.options.forEach((o) => push(o && o.name));
+    }
+    return out;
+  }
+
+  save() {
+    this.view.config.set(this.key, this.values.slice());
+  }
+
+  add(value, refocus = true) {
+    const v = String(value || "").trim();
+    this.inputEl.innerText = "";
+    if (!v) return;
+    const dup = this.values.findIndex((x) => x.toLowerCase() === v.toLowerCase());
+    if (dup >= 0) {
+      const pill = this.pills[dup];
+      pill.addClass("multi-select-duplicate");
+      window.setTimeout(() => pill.removeClass("multi-select-duplicate"), 2000);
+    } else {
+      this.values.push(v);
+      this.save();
+      this.renderPills();
+    }
+    if (refocus) {
+      this.inputEl.focus();
+      // show the remaining suggestions straight away
+      this.inputEl.dispatchEvent(new Event("input"));
+    }
+  }
+
+  remove(i, focus) {
+    if (i < 0 || i >= this.values.length) return;
+    this.values.splice(i, 1);
+    this.save();
+    this.renderPills();
+    if (focus) (this.pills[Math.max(0, i - 1)] || this.inputEl).focus();
+  }
+
+  move(i, to) {
+    if (to < 0 || to >= this.values.length || to === i) return;
+    const [v] = this.values.splice(i, 1);
+    this.values.splice(to, 0, v);
+    this.save();
+    this.renderPills();
+    this.pills[to].focus();
+  }
+
+  renderPills() {
+    this.pills.forEach((p) => p.remove());
+    this.pills = this.values.map((v, i) => {
+      const pill = createDiv({ cls: "multi-select-pill nk-order-chip", attr: { tabIndex: 0, title: "Drag to reorder" } });
+      pill.dataset.value = v;
+      pill.createDiv({ cls: "multi-select-pill-content" }).createSpan({ text: v });
+      const x = pill.createDiv({ cls: "multi-select-pill-remove-button" });
+      obsidian.setIcon(x, "lucide-x");
+      x.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.remove(i);
+      });
+      pill.addEventListener("keydown", (ev) => {
+        if (ev.key === "Backspace" || ev.key === "Delete") {
+          ev.preventDefault();
+          this.remove(i, true);
+        } else if ((ev.altKey || ev.metaKey) && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) {
+          ev.preventDefault();
+          this.move(i, i + (ev.key === "ArrowLeft" ? -1 : 1));
+        } else if (ev.key === "ArrowLeft") {
+          ev.preventDefault();
+          (this.pills[i - 1] || pill).focus();
+        } else if (ev.key === "ArrowRight") {
+          ev.preventDefault();
+          (this.pills[i + 1] || this.inputEl).focus();
+        } else if (ev.key === "Escape") {
+          ev.preventDefault();
+          this.inputEl.focus();
+        }
+      });
+      this.wireDrag(pill, x);
+      this.rootEl.insertBefore(pill, this.inputEl);
+      return pill;
+    });
+  }
+
+  // ----- drag to reorder -----
+
+  wireDrag(pill, removeEl) {
+    // mouse / pen: drag after a few pixels of movement
+    pill.addEventListener("pointerdown", (ev) => {
+      if (ev.pointerType === "touch" || ev.button !== 0 || removeEl.contains(ev.target)) return;
+      const sx = ev.clientX, sy = ev.clientY;
+      const onMove = (e) => {
+        if (!this.drag) {
+          if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) < 5) return;
+          this.startDrag(pill);
+          try { pill.setPointerCapture(ev.pointerId); } catch (err) {}
+        }
+        e.preventDefault();
+        this.dragTo(e.clientX, e.clientY);
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        if (this.drag) this.endDrag();
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    });
+    // touch: press and hold, then drag (a quick swipe still scrolls the panel)
+    let timer = null, start = null;
+    const cancelTimer = () => {
+      if (timer) window.clearTimeout(timer);
+      timer = null;
+    };
+    pill.addEventListener("touchstart", (ev) => {
+      if (ev.touches.length !== 1 || removeEl.contains(ev.target)) return;
+      const t = ev.touches[0];
+      start = { x: t.clientX, y: t.clientY };
+      cancelTimer();
+      timer = window.setTimeout(() => {
+        timer = null;
+        this.startDrag(pill);
+        if (navigator.vibrate) try { navigator.vibrate(10); } catch (e) {}
+      }, 300);
+    }, { passive: true });
+    pill.addEventListener("touchmove", (ev) => {
+      const t = ev.touches[0];
+      if (this.drag && this.drag.el === pill) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.dragTo(t.clientX, t.clientY);
+      } else if (timer && start && Math.abs(t.clientX - start.x) + Math.abs(t.clientY - start.y) > 8) {
+        cancelTimer();
+      }
+    }, { passive: false });
+    const onEnd = (ev) => {
+      cancelTimer();
+      if (this.drag && this.drag.el === pill) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.endDrag();
+      }
+    };
+    pill.addEventListener("touchend", onEnd);
+    pill.addEventListener("touchcancel", onEnd);
+    pill.addEventListener("contextmenu", (ev) => ev.preventDefault());
+    pill.addEventListener("click", (ev) => {
+      if (this.justDragged) {
+        ev.preventDefault();
+        ev.stopPropagation();
+      }
+    }, true);
+  }
+
+  startDrag(pill) {
+    this.drag = { el: pill, before: this.pills.map((p) => p.dataset.value).join("\n") };
+    pill.addClass("nk-order-chip-dragging");
+    this.rootEl.addClass("nk-order-chips-dragging");
+  }
+
+  dragTo(x, y) {
+    const el = this.drag && this.drag.el;
+    if (!el) return;
+    for (const p of this.rootEl.querySelectorAll(".nk-order-chip")) {
+      if (p === el) continue;
+      const r = p.getBoundingClientRect();
+      if (y < r.top - 2 || y > r.bottom + 2 || x < r.left || x > r.right) continue;
+      const ref = x < r.left + r.width / 2 ? p : p.nextSibling;
+      if (ref !== el) this.rootEl.insertBefore(el, ref);
+      return;
+    }
+  }
+
+  endDrag() {
+    const el = this.drag.el;
+    const before = this.drag.before;
+    this.drag = null;
+    el.removeClass("nk-order-chip-dragging");
+    this.rootEl.removeClass("nk-order-chips-dragging");
+    this.justDragged = true;
+    window.setTimeout(() => (this.justDragged = false), 50);
+    const order = [...this.rootEl.querySelectorAll(".nk-order-chip")].map((p) => p.dataset.value);
+    if (order.join("\n") === before) return;
+    this.values = order;
+    this.save();
+    this.renderPills();
+  }
+}
+
+// Watches for the Configure view panel and swaps in OrderChipsEditor for a Notion Kanban view.
+class OrderChipsPatcher {
+  constructor(plugin) {
+    this.plugin = plugin;
+    this.app = plugin.app;
+    this.labels = orderOptionLabels();
+    this.menus = document.getElementsByClassName("view-config-menu");
+    this.queued = false;
+    this.observer = new MutationObserver(() => {
+      if (!this.menus.length || this.queued) return;
+      this.queued = true;
+      window.requestAnimationFrame(() => {
+        this.queued = false;
+        this.patch();
+      });
+    });
+    this.observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  destroy() {
+    this.observer.disconnect();
+    for (const el of document.querySelectorAll(".nk-order-chips")) {
+      const native = el.parentElement && el.parentElement.querySelector(".multi-select-container:not(.nk-order-chips)");
+      if (native) native.style.display = "";
+      el.remove();
+    }
+  }
+
+  patch() {
+    for (const menu of Array.from(this.menus)) {
+      for (const row of menu.querySelectorAll(":scope .input-row")) {
+        const label = row.querySelector(".input-row-label");
+        const key = label && this.labels.get(label.textContent);
+        if (!key) continue;
+        const content = row.querySelector(".input-row-content");
+        if (!content || content.querySelector(".nk-order-chips")) continue;
+        const view = this.findView(content, key);
+        if (view) new OrderChipsEditor(this.plugin, view, key, content);
+      }
+    }
+  }
+
+  // the Notion Kanban view this panel configures: the one shown in the active pane
+  findView(content, key) {
+    const views = [...this.plugin.kanbanViews].filter((v) => v.containerEl && v.containerEl.isConnected);
+    if (views.length <= 1) return views[0] || null;
+    const leaf = this.app.workspace.activeLeaf;
+    const inLeaf = leaf ? views.filter((v) => leaf.containerEl.contains(v.containerEl)) : [];
+    if (inLeaf.length === 1) return inLeaf[0];
+    // several boards (e.g. embeds): match the values Obsidian is showing
+    const shown = [...content.querySelectorAll(".multi-select-pill-content")].map((e) => e.textContent).join("\n");
+    const pool = inLeaf.length ? inLeaf : views;
+    const match = pool.filter((v) => asList(v.cfg(key, [])).map(String).join("\n") === shown);
+    return match.length === 1 ? match[0] : pool.find((v) => v.containerEl.isShown && v.containerEl.isShown()) || null;
+  }
 }
 
 // ---------- icon picker ----------
@@ -7908,6 +8266,9 @@ class NotionStyleKanbanPlugin extends obsidian.Plugin {
       new obsidian.Notice("Notion-style Kanban needs Obsidian 1.10 or later (Bases view API).");
       return;
     }
+    this.kanbanViews = new Set();
+    const orderChips = new OrderChipsPatcher(this);
+    this.register(() => orderChips.destroy());
     this.registerBasesView(VIEW_TYPE, {
       name: "Notion Kanban",
       icon: "square-kanban",

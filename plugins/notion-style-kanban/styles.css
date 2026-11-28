@@ -1095,3 +1095,18 @@ body.nk-comments-on .markdown-source-view.is-live-preview .cm-embed-block.cm-cal
 .nk-icons-count { color: var(--text-muted); font-size: 12px; text-align: right; }
 .nk-icons-none { color: var(--text-faint); }
 .nk-icons-empty { padding: 12px; color: var(--text-faint); }
+
+/* ---------- order chips in the Configure view panel (Swimlane order) ---------- */
+.nk-order-chips .nk-order-chip {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.nk-order-chips.nk-order-chips-dragging,
+.nk-order-chips.nk-order-chips-dragging .nk-order-chip { cursor: grabbing; }
+.nk-order-chips .nk-order-chip.nk-order-chip-dragging {
+  opacity: 0.55;
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 1px;
+}
