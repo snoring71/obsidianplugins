@@ -27,7 +27,7 @@ properties:
   Topic:
     displayName: Topic
 views:
-  - type: table
+  - type: notion-table
     name: All
     groupBy:
       property: Status
@@ -37,7 +37,7 @@ views:
       - Future
       - Closed
     order:
-      - formula.Name
+      - file.name
       - Topic
       - Sub-topic
       - Status
@@ -48,12 +48,17 @@ views:
     sort:
       - property: Date
         direction: DESC
+      - property: formula.Name
+        direction: DESC
+    limit: 20
     columnSize:
-      formula.Name: 524
+      file.name: 524
       note.Topic: 174
       note.Sub-topic: 151
       note.Status: 130
       note.Date: 200
       note.Created: 200
-      note.Task Board Item: 200
+      note.Task Board Item: 260
       note.Related: 200
+    indentProperties: false
+    defaultIcon: sticky-note
