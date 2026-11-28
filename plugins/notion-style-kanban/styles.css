@@ -4,8 +4,21 @@
   --nk-gap: 12px;
   height: 100%;
   overflow: auto;
-  padding: 8px 12px 24px;
+  padding: 8px 12px calc(24px + var(--view-bottom-spacing, 0px));
   font-size: 14px;
+}
+
+/* Page layout for the Notion views in a .base tab. Obsidian gives every view
+   in a base tab 60px of padding below it; the board and table scroll inside
+   their own box, so that padding only showed as an empty band at the bottom.
+   The left padding moves the view tabs, toolbar and board off the sidebar. */
+.workspace-leaf-content[data-type="bases"] .bases-view:has(.nk-root),
+.workspace-leaf-content[data-type="bases"] .bases-view:has(.nt-root) {
+  --bases-view-padding: 0;
+}
+.workspace-leaf-content[data-type="bases"] > .view-content:has(.nk-root),
+.workspace-leaf-content[data-type="bases"] > .view-content:has(.nt-root) {
+  padding-left: 16px;
 }
 .nk-root.nk-width-small { --nk-col-w: 240px; }
 .nk-root.nk-width-large { --nk-col-w: 340px; }
@@ -36,7 +49,7 @@
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  border-radius: 10px 10px 0 0;
+  border-radius: 10px;
   background: rgba(var(--nk-rgb), 0.07);
 }
 .nk-status-pill {
@@ -99,7 +112,7 @@
   gap: 8px;
   padding: 8px;
   min-height: 80px;
-  border-radius: 0 0 10px 10px;
+  border-radius: 10px;
   background: rgba(var(--nk-rgb), 0.07);
 }
 
@@ -1027,7 +1040,7 @@ body.nk-comments-on .markdown-source-view.is-live-preview .cm-embed-block.cm-cal
 .metadata-property-value .multi-select-container:has(.internal-link) > .multi-select-input { width: 100%; }
 
 /* ---------- Notion-style table view (0.21.0) ---------- */
-.nt-root { --nt-border: var(--background-modifier-border); height: 100%; overflow: auto; padding: 0 16px 40px 28px; font-size: 14px; }
+.nt-root { --nt-border: var(--background-modifier-border); height: 100%; overflow: auto; padding: 0 16px calc(40px + var(--view-bottom-spacing, 0px)) 12px; font-size: 14px; }
 .theme-dark .nt-root { --nt-border: color-mix(in srgb, var(--background-modifier-border) 55%, transparent); }
 .nt-group-body { display: flex; flex-direction: column; }
 .nt-group-body.is-grouped { border-top: 1px solid var(--nt-border); margin-bottom: 28px; }
