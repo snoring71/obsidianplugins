@@ -5020,6 +5020,9 @@ class CommentsPanel {
     const pageThreads = parsed.threads.filter((t) => t.kind === "page");
     const inline = parsed.threads.filter((t) => t.kind !== "page");
 
+    const head = panel.createDiv({ cls: "nk-rel-head nk-comments-head" });
+    setIconSafe(head.createSpan({ cls: "nk-rel-head-icon" }), ["message-square", "message-circle"]);
+    head.createSpan({ text: "Comments" });
     const list = panel.createDiv({ cls: "nk-comments-list" });
     const renderComment = (parent, c, thread, idx) => {
       const row = parent.createDiv({ cls: "nk-comment" });
@@ -6538,6 +6541,8 @@ const DEFAULT_RELATION_SECTIONS = [
     property: "Sub-task", label: "Sub-task", icon: "corner-down-right", style: "tasks",
     reverse: "Parent task", reverseSingle: true, base: "RM Tasks", onBase: "RM Tasks",
     newMode: "inline", template: DEFAULT_SUBTASK_TEMPLATE,
+    // a second tab on the same section; the "Move to Completed Tasks" button links both ways
+    tabs: [{ property: "Completed Tasks", label: "Completed Tasks", reverse: "Completed Tasks", reverseSingle: false, newMode: "none" }],
   },
   {
     property: "Related Notes", label: "Related Notes", icon: "database", style: "notes",
@@ -6557,6 +6562,14 @@ class RelationSections {
     this.app = plugin.app;
     this.refreshSoon = obsidian.debounce(() => this.refreshAll(), 60, true);
     this.adding = null; // { path, prop } while the inline "Add new" box is open
+    this.activeTab = new Map(); // "<note path>\u0000<section property>" -> property of the tab shown
+  }
+
+  // the section as currently shown: its own property, or the tab picked in its header
+  current(file, sec) {
+    const want = this.activeTab.get(file.path + "\u0000" + sec.property);
+    const tab = want && asList(sec.tabs).find((t) => t && t.property === want);
+    return tab ? Object.assign({}, sec, { reverse: undefined, reverseSingle: false }, tab, { tabs: undefined, root: sec }) : Object.assign({}, sec, { root: sec });
   }
 
   get enabled() {
@@ -6581,7 +6594,11 @@ class RelationSections {
     this.app.workspace.onLayoutReady(() => this.refreshAll());
     // the sections replace these properties in the list, like Notion (right-click the icon to show them again)
     const vis = this.plugin.settings.propertyVisibility || (this.plugin.settings.propertyVisibility = {});
-    if (this.enabled) for (const sec of this.sections) if (!vis[sec.property]) vis[sec.property] = "hide";
+    if (this.enabled) {
+      for (const sec of this.sections) {
+        for (const prop of [sec.property, ...asList(sec.tabs).map((t) => t && t.property)]) if (prop && !vis[prop]) vis[prop] = "hide";
+      }
+    }
   }
 
   unload() {
@@ -6645,8 +6662,8 @@ class RelationSections {
       if (meta) { if (box.previousSibling !== meta) meta.insertAdjacentElement("afterend", box); }
       else if (!box.parentElement) header.insertBefore(box, header.querySelector(":scope > .cm-contentContainer") || header.querySelector(":scope > .nk-comments") || null);
       if (box.querySelector(".nk-rel-new input") && box.contains(document.activeElement)) return;
-      const model = secs.map((s) => this.model(file, s));
-      const key = JSON.stringify([file.path, this.adding, model.map((m) => m.rows.map((r) => [r.path, r.name, r.icon, r.state, r.status, r.tags, r.colors]))]);
+      const model = secs.map((s) => this.model(file, this.current(file, s)));
+      const key = JSON.stringify([file.path, this.adding, model.map((m) => m.sec.property), model.map((m) => m.rows.map((r) => [r.path, r.name, r.icon, r.state, r.status, r.tags, r.colors]))]);
       if (box.dataset.key === key) return;
       box.dataset.key = key;
       this.renderBox(box, file, model);
@@ -6689,8 +6706,22 @@ class RelationSections {
     for (const { sec, rows } of model) {
       const el = box.createDiv({ cls: `nk-rel nk-rel-${sec.style === "tasks" ? "tasks" : "notes"}` });
       const head = el.createDiv({ cls: "nk-rel-head" });
-      setIconSafe(head.createSpan({ cls: "nk-rel-head-icon" }), [sec.icon || "arrow-up-right", "link"]);
-      head.createSpan({ text: sec.label || sec.property });
+      const root = sec.root || sec;
+      const tabs = [root, ...asList(root.tabs).filter((t) => t && t.property)];
+      if (tabs.length > 1) head.addClass("has-tabs");
+      for (const t of tabs) {
+        const tab = head.createSpan({ cls: "nk-rel-tab" + (t.property === sec.property ? " is-active" : "") });
+        setIconSafe(tab.createSpan({ cls: "nk-rel-head-icon" }), [t.icon || (t === root ? root.icon : "square-check") || "arrow-up-right", "link"]);
+        tab.createSpan({ text: t.label || t.property });
+        if (tabs.length > 1) {
+          tab.onclick = (ev) => {
+            ev.preventDefault();
+            this.activeTab.set(file.path + "\u0000" + root.property, t.property);
+            this.adding = null;
+            this.refreshAll();
+          };
+        }
+      }
       const list = el.createDiv({ cls: "nk-rel-list" });
       for (const r of rows) this.renderRow(list, file, sec, r);
 
@@ -6701,6 +6732,7 @@ class RelationSections {
       setIconSafe(link.createSpan({ cls: "nk-rel-action-icon" }), ["arrow-up-right"]);
       link.createSpan({ text: "Link existing" });
       link.onclick = (ev) => { ev.preventDefault(); this.openLinkPicker(file, sec); };
+      if (sec.newMode === "none") continue;
       const add = foot.createSpan({ cls: "nk-rel-action" });
       setIconSafe(add.createSpan({ cls: "nk-rel-action-icon" }), ["plus"]);
       add.createSpan({ text: "Add new" });
@@ -6743,6 +6775,10 @@ class RelationSections {
       ev.stopPropagation();
       const m = new obsidian.Menu();
       m.addItem((i) => i.setTitle("Open in new tab").setIcon("file-plus").onClick(() => this.app.workspace.openLinkText(r.file ? r.file.path : r.path, file.path, "tab")));
+      if (r.file && sec.root && asList(sec.root.tabs).some((t) => t && t.property === (BUTTON_DEFAULTS.completedProperty)) && sec.property === sec.root.property && sec.reverse === BUTTON_DEFAULTS.parentProperty) {
+        // the "Move to Completed Tasks" button, for this one sub-task
+        m.addItem((i) => i.setTitle("Move to Completed Tasks").setIcon("square-check").onClick(() => this.plugin.noteButtons.completeSubtask(Object.assign({}, BUTTON_DEFAULTS), {}, r.file)));
+      }
       m.addItem((i) => i.setTitle(`Remove from ${sec.label || sec.property}`).setIcon("x").onClick(() => this.unlink(file, sec, r)));
       if (r.file) {
         m.addSeparator();

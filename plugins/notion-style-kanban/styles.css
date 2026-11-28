@@ -889,8 +889,18 @@ body.nk-comments-on .markdown-source-view.is-live-preview .cm-embed-block.cm-cal
 .nk-inbox-dot:hover { background: var(--background-modifier-hover); }
 
 /* ---------- Notion-style relation sections (Sub-task, Related Notes) ---------- */
-.nk-relations { margin: 4px 0 8px; font-size: var(--font-ui-medium); }
+/* the same gap above Sub-task as between Related Notes and Comments */
+.metadata-container:has(+ .nk-relations) { margin-bottom: 0; }
+.nk-relations { margin: 12px 0 8px; font-size: var(--font-ui-medium); }
 .nk-rel { margin: 14px 0 6px; }
+.nk-rel:first-child { margin-top: 0; }
+.nk-relations + .nk-comments { margin-top: 12px; }
+.nk-rel-head.has-tabs { gap: 14px; }
+.nk-rel-tab { display: inline-flex; align-items: center; gap: 6px; }
+.nk-rel-head.has-tabs .nk-rel-tab { cursor: pointer; padding: 2px 0; border-bottom: 2px solid transparent; color: var(--text-faint); }
+.nk-rel-head.has-tabs .nk-rel-tab:hover { color: var(--text-muted); }
+.nk-rel-head.has-tabs .nk-rel-tab.is-active { color: var(--text-normal); border-bottom-color: var(--text-normal); }
+.nk-comments-head { margin-bottom: 2px; }
 .nk-rel-head { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--font-ui-small); font-weight: 600; margin-bottom: 4px; }
 .nk-rel-head-icon { display: inline-flex; }
 .nk-rel-head-icon svg { width: 15px; height: 15px; }
