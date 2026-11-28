@@ -906,7 +906,8 @@ class NotionTableView extends obsidian.BasesView {
         };
       }
       if (closed) continue;
-      for (const e of g.entries) this.renderRow(table, e, order);
+      const body = table.createDiv({ cls: "nt-group-body" + (g.grouped ? " is-grouped" : "") });
+      for (const e of g.entries) this.renderRow(body, e, order);
     }
     root.scrollTop = scrollTop;
     root.scrollLeft = scrollLeft;
