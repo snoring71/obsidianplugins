@@ -309,7 +309,11 @@ class NotionKanbanView extends obsidian.BasesView {
     let lanes = [null];
     if (s.laneId) {
       const counts = new Map();
-      for (const c of cards) counts.set(c.lane, (counts.get(c.lane) || 0) + 1);
+      for (const c of cards) {
+        // with "Hide empty swimlanes", a lane whose cards all sit in hidden columns counts as empty
+        if (s.hideEmptyLanes && !colIndex.has(lower(c.status))) continue;
+        counts.set(c.lane, (counts.get(c.lane) || 0) + 1);
+      }
       // lanes listed in "Lane order" come first, in that order; the rest follow alphabetically
       const rank = new Map(s.laneOrder.map((v, i) => [v.toLowerCase(), i]));
       const found = [...counts.keys()];
