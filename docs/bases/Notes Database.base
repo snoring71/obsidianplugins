@@ -3,13 +3,9 @@ filters:
     - note["base"] == link("Notes Database.base")
     - not:
         - file.inFolder("Templates")
-formulas:
-  Name: file.asLink(if(note.title, note.title, file.name))
 properties:
-  formula.Name:
-    displayName: Name
   file.name:
-    displayName: File name
+    displayName: Name
   Status:
     displayName: Status
   Sub-topic:
@@ -27,7 +23,7 @@ properties:
   Topic:
     displayName: Topic
 views:
-  - type: table
+  - type: notion-table
     name: All
     groupBy:
       property: Status
@@ -37,7 +33,7 @@ views:
       - Future
       - Closed
     order:
-      - formula.Name
+      - file.name
       - Topic
       - Sub-topic
       - Status
@@ -48,12 +44,13 @@ views:
     sort:
       - property: Date
         direction: DESC
+    defaultIcon: sticky-note
     columnSize:
-      formula.Name: 524
+      file.name: 524
       note.Topic: 174
       note.Sub-topic: 151
       note.Status: 130
-      note.Date: 200
+      note.Date: 160
       note.Created: 200
-      note.Task Board Item: 200
+      note.Task Board Item: 260
       note.Related: 200

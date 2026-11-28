@@ -727,6 +727,482 @@ class NotionKanbanView extends obsidian.BasesView {
   }
 }
 
+// ---------- Notion-style table view (0.21.0) ----------
+// A Bases view that draws rows like a Notion table: the page icon left of the title, select
+// properties as colored chips, and linked pages with their icons, one per line. Grouping and
+// sorting come from the base (groupBy / sort); groupOrder lists groups to show first.
+
+const TABLE_VIEW_TYPE = "notion-table";
+
+function tableViewOptions() {
+  return [
+    { type: "text", key: "defaultIcon", displayName: "Icon for pages without one", placeholder: "sticky-note" },
+    { type: "multitext", key: "groupOrder", displayName: "Group order (others follow)", default: [] },
+    { type: "toggle", key: "wrapCells", displayName: "Wrap cell text", default: true },
+  ];
+}
+
+class NotionTableView extends obsidian.BasesView {
+  constructor(controller, containerEl, plugin) {
+    super(controller);
+    this.type = TABLE_VIEW_TYPE;
+    this.plugin = plugin;
+    this.containerEl = containerEl;
+    this.rootEl = null;
+    this.linked = new Set(); // linked notes shown in cells, redraw when they change
+    this.collapsed = null;
+    this.renderSoon = obsidian.debounce(() => this.render(), 150, true);
+  }
+
+  onload() {
+    this.rootEl = this.containerEl.createDiv({ cls: "nt-root" });
+    this.registerEvent(this.app.metadataCache.on("changed", (file) => { if (this.linked.has(file.path)) this.renderSoon(); }));
+    this.registerEvent(this.app.workspace.on("nk:schema-changed", () => this.renderSoon()));
+  }
+
+  onunload() {
+    if (this.rootEl) this.rootEl.remove();
+    this.rootEl = null;
+  }
+
+  onDataUpdated() {
+    if (this.resizing) return;
+    this.render();
+  }
+
+  cfg(key, fallback) {
+    try {
+      const v = this.config.get(key);
+      return v === undefined || v === null || v === "" ? fallback : v;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  fm(file) {
+    const c = this.app.metadataCache.getFileCache(file);
+    return (c && c.frontmatter) || {};
+  }
+
+  isTitleColumn(id) {
+    return id === "file.name" || id === "file.basename" || id === "note.title" || id === "title";
+  }
+
+  widths() {
+    const w = this.cfg("columnSize", {});
+    return w && typeof w === "object" && !Array.isArray(w) ? { ...w } : {};
+  }
+
+  widthOf(id, w) {
+    const n = Number(w[id]);
+    if (Number.isFinite(n) && n > 40) return n;
+    return this.isTitleColumn(id) ? 320 : 180;
+  }
+
+  propType(key) {
+    const tm = this.app.metadataTypeManager;
+    if (!tm) return "";
+    try {
+      if (typeof tm.getAssignedWidget === "function") return tm.getAssignedWidget(key) || "";
+    } catch (e) {}
+    try {
+      const info = tm.properties && tm.properties[String(key).toLowerCase()];
+      return (info && (info.widget || info.type)) || "";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  groups() {
+    const d = this.data || {};
+    const all = (d.data || []).filter((e) => e && e.file instanceof obsidian.TFile);
+    let groups = [];
+    if (Array.isArray(d.groupedData) && d.groupedData.length && !(d.groupedData.length === 1 && !this.hasKey(d.groupedData[0]))) {
+      groups = d.groupedData.map((g) => ({ label: this.groupLabel(g), grouped: true, entries: (g.entries || []).filter((e) => e && e.file instanceof obsidian.TFile) }));
+    } else groups = [{ label: null, grouped: false, entries: all }];
+    const order = asList(this.cfg("groupOrder", [])).map((x) => String(x).toLowerCase());
+    if (order.length && groups.length > 1) {
+      const rank = (g) => { const i = order.indexOf(String(g.label || "").toLowerCase()); return i < 0 ? order.length : i; };
+      groups = groups.map((g, i) => ({ g, i })).sort((a, b) => rank(a.g) - rank(b.g) || a.i - b.i).map((x) => x.g);
+    }
+    return groups.filter((g) => g.entries.length);
+  }
+
+  hasKey(g) {
+    try { return typeof g.hasKey === "function" ? g.hasKey() : g.key !== undefined && g.key !== null; } catch (e) { return false; }
+  }
+
+  groupLabel(g) {
+    if (!this.hasKey(g)) return "";
+    try {
+      const t = g.key && typeof g.key.toString === "function" ? g.key.toString() : String(g.key);
+      return t === "null" || t === "undefined" ? "" : t;
+    } catch (e) {
+      return "";
+    }
+  }
+
+  groupProperty() {
+    try {
+      const gb = this.config.groupBy || (typeof this.config.get === "function" ? this.config.get("groupBy") : null);
+      const id = gb && (gb.property || gb);
+      if (typeof id === "string") return propKey(id.includes(".") ? id : "note." + id);
+    } catch (e) {}
+    return "Status";
+  }
+
+  render() {
+    if (!this.rootEl) return;
+    const scope = this.plugin.schemas.scopeOf(this.boardBaseFile());
+    this.scope = scope;
+    this.linked = new Set();
+    if (this.collapsed === null) this.collapsed = new Set(asList(this.cfg("collapsedGroups", [])).map(String));
+    let order = [];
+    try { order = this.config.getOrder() || []; } catch (e) { order = []; }
+    if (!order.length) order = ["file.name"];
+    const w = this.widths();
+    const cols = order.map((id) => `${this.widthOf(id, w)}px`).join(" ");
+    const root = this.rootEl;
+    const scrollTop = root.scrollTop, scrollLeft = root.scrollLeft;
+    root.empty();
+    root.toggleClass("nt-wrap", this.cfg("wrapCells", true) !== false);
+    const table = root.createDiv({ cls: "nt-table" });
+    table.style.setProperty("--nt-cols", cols);
+
+    // header
+    const head = table.createDiv({ cls: "nt-row nt-head" });
+    order.forEach((id) => {
+      const h = head.createDiv({ cls: "nt-th" });
+      const k = propKey(id);
+      const icon = h.createSpan({ cls: "nt-th-icon" });
+      const iconVal = k ? this.plugin.schemas.iconOf(k) : "";
+      if (!(iconVal && renderIconValue(icon, iconVal))) setIconSafe(icon, [this.isTitleColumn(id) ? "type" : this.headIcon(k)]);
+      let label = id;
+      try { label = this.config.getDisplayName(id) || id; } catch (e) {}
+      h.createSpan({ cls: "nt-th-label", text: label });
+      const grip = h.createDiv({ cls: "nt-resize" });
+      grip.onpointerdown = (ev) => this.startResize(ev, id, table, order);
+    });
+
+    const groupProp = this.groupProperty();
+    const groups = this.groups();
+    if (!groups.length) table.createDiv({ cls: "nt-empty", text: "No pages" });
+    for (const g of groups) {
+      const key = g.label === null ? "" : g.label;
+      const closed = g.grouped && this.collapsed.has(key);
+      if (g.grouped) {
+        const gh = table.createDiv({ cls: "nt-group" + (closed ? " is-collapsed" : "") });
+        const chev = gh.createSpan({ cls: "nt-group-chevron" });
+        setIconSafe(chev, [closed ? "chevron-right" : "chevron-down"]);
+        const name = key || "No " + (groupProp || "value");
+        const color = (key && this.plugin.schemas.colorOf(groupProp, key, scope)) || "default";
+        renderOptionPill(gh, name, key ? color : "default", "nt-group-pill");
+        gh.createSpan({ cls: "nt-group-count", text: String(g.entries.length) });
+        gh.onclick = () => {
+          if (this.collapsed.has(key)) this.collapsed.delete(key);
+          else this.collapsed.add(key);
+          try { this.config.set("collapsedGroups", [...this.collapsed]); } catch (e) {}
+          this.render();
+        };
+      }
+      if (closed) continue;
+      for (const e of g.entries) this.renderRow(table, e, order);
+    }
+    root.scrollTop = scrollTop;
+    root.scrollLeft = scrollLeft;
+  }
+
+  headIcon(k) {
+    if (!k) return "sigma";
+    if (this.plugin.schemas.isManaged(k, this.scope)) return "circle-chevron-down";
+    const t = this.propType(k);
+    if (t === "date" || t === "datetime") return "calendar";
+    if (t === "checkbox") return "square-check";
+    if (t === "number") return "hash";
+    if (t === "multitext" || t === "tags") return "list";
+    return "text";
+  }
+
+  renderRow(table, e, order) {
+    const file = e.file;
+    const fm = this.fm(file);
+    const row = table.createDiv({ cls: "nt-row" });
+    row.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      const menu = new obsidian.Menu();
+      this.app.workspace.trigger("file-menu", menu, file, HOVER_SOURCE);
+      menu.showAtMouseEvent(ev);
+    };
+    for (const id of order) {
+      const cell = row.createDiv({ cls: "nt-td" });
+      if (this.isTitleColumn(id)) this.renderTitle(cell, file, fm);
+      else this.renderCell(cell, e, file, fm, id);
+    }
+  }
+
+  renderTitle(cell, file, fm) {
+    cell.addClass("nt-title-cell");
+    const icon = cell.createSpan({ cls: "nt-title-icon" });
+    const own = asString(fm.icon);
+    if (!(own && renderIconValue(icon, own))) {
+      const def = String(this.cfg("defaultIcon", "sticky-note"));
+      if (!renderIconValue(icon, def)) setIconSafe(icon, ["sticky-note", "file-text"]);
+      icon.addClass("is-default");
+    }
+    icon.onclick = (ev) => {
+      ev.stopPropagation();
+      this.plugin.openIconPicker(file, "icon", icon);
+    };
+    const t = cell.createSpan({ cls: "nt-title", text: displayTitle(file, this.app) });
+    t.onclick = (ev) => this.app.workspace.getLeaf(obsidian.Keymap.isModEvent(ev) || false).openFile(file);
+    t.onmouseover = (ev) => {
+      this.app.workspace.trigger("hover-link", { event: ev, source: HOVER_SOURCE, hoverParent: this, targetEl: t, linktext: file.path, sourcePath: file.path });
+    };
+  }
+
+  renderCell(cell, e, file, fm, id) {
+    const k = propKey(id);
+    if (!k) {
+      let text = "";
+      try { const v = e.getValue(id); text = v ? v.toString() : ""; } catch (err) { text = ""; }
+      if (text && text !== "null") cell.createSpan({ cls: "nt-text", text });
+      return;
+    }
+    const fk = this.plugin.schemas.fmKey(fm, k);
+    const raw = fk ? fm[fk] : undefined;
+    const vals = asList(raw);
+    const schemas = this.plugin.schemas;
+    if (schemas.isManaged(k, file)) {
+      cell.addClass("nt-select-cell");
+      const box = cell.createDiv({ cls: "nt-pills" });
+      for (const v of vals.map(asString).filter(Boolean)) renderOptionPill(box, v, schemas.colorOf(k, v, file) || "default");
+      cell.onclick = (ev) => { ev.stopPropagation(); this.plugin.openOptions(file, k, cell); };
+      return;
+    }
+    const links = vals.filter((x) => typeof x === "string" && /^!?\[\[.*\]\]$|^\[[^\]]*\]\([^)]*\)$/.test(x.trim()));
+    if (links.length) {
+      const list = cell.createDiv({ cls: "nt-links" });
+      for (const l of links) this.renderLink(list, l, file);
+      const rest = vals.filter((x) => !links.includes(x)).map(asString).filter(Boolean);
+      if (rest.length) list.createSpan({ cls: "nt-text", text: rest.join(", ") });
+      return;
+    }
+    if (typeof raw === "boolean") {
+      setIconSafe(cell.createSpan({ cls: "nt-check" + (raw ? " is-checked" : "") }), [raw ? "square-check" : "square"]);
+      return;
+    }
+    const type = this.propType(k);
+    const text = vals.map((v) => this.formatValue(v, type)).filter(Boolean).join(", ");
+    if (text) cell.createSpan({ cls: "nt-text", text });
+  }
+
+  formatValue(v, type) {
+    const s = asString(v);
+    if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?/.test(s) && (type === "date" || type === "datetime")) {
+      const m = obsidian.moment(s);
+      if (m.isValid()) return type === "datetime" ? m.format("MMMM D, YYYY h:mm A") : m.format("MMMM D, YYYY");
+    }
+    return s;
+  }
+
+  renderLink(parent, raw, from) {
+    const { linkpath, alias } = parseLink(raw);
+    const target = this.app.metadataCache.getFirstLinkpathDest(linkpath, from.path);
+    const chip = parent.createDiv({ cls: "nt-link" + (target ? "" : " is-unresolved") });
+    const ic = chip.createSpan({ cls: "nt-link-icon" });
+    const iconVal = target ? asString(this.fm(target).icon) : "";
+    if (!(iconVal && renderIconValue(ic, iconVal))) setIconSafe(ic, ["file-text", "file"]);
+    chip.createSpan({ cls: "nt-link-name", text: target ? displayTitle(target, this.app) : alias || linkpath.split("/").pop() });
+    if (target) this.linked.add(target.path);
+    chip.onclick = (ev) => {
+      ev.stopPropagation();
+      this.app.workspace.openLinkText(target ? target.path : linkpath, from.path, obsidian.Keymap.isModEvent(ev));
+    };
+    chip.onmouseover = (ev) => {
+      this.app.workspace.trigger("hover-link", { event: ev, source: HOVER_SOURCE, hoverParent: this, targetEl: chip, linktext: target ? target.path : linkpath, sourcePath: from.path });
+    };
+  }
+
+  startResize(ev, id, table, order) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const w = this.widths();
+    const startX = ev.clientX;
+    const start = this.widthOf(id, w);
+    this.resizing = true;
+    const move = (e) => {
+      w[id] = Math.max(60, Math.round(start + e.clientX - startX));
+      table.style.setProperty("--nt-cols", order.map((x) => `${this.widthOf(x, w)}px`).join(" "));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      this.resizing = false;
+      try { this.config.set("columnSize", w); } catch (e) {}
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+}
+NotionTableView.prototype.boardBaseFile = function () {
+  return NotionKanbanView.prototype.boardBaseFile.call(this);
+};
+
+// ---------- Set page icons by a property's value (0.21.0) ----------
+// The Notion importer didn't bring page icons. In Notion, each Notes template gave its Topic an
+// icon, so this sets the icon of every page with a given value (e.g. Topic = RM Standup) at once.
+// Suggestions come from the database's templates, then from icons its pages already use.
+
+class IconsByValueModal extends obsidian.Modal {
+  constructor(plugin, dbName, prop) {
+    super(plugin.app);
+    this.plugin = plugin;
+    this.dbName = dbName;
+    this.prop = prop || "Topic";
+    this.replace = false;
+    this.rows = [];
+  }
+
+  databases() {
+    const names = new Set();
+    for (const f of this.app.vault.getFiles()) if (f.extension === "base") names.add(f.basename);
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }
+
+  pages() {
+    const root = obsidian.normalizePath(this.plugin.settings.templatesFolder || TEMPLATES_ROOT) + "/";
+    return this.app.vault.getMarkdownFiles().filter((f) => !f.path.startsWith(root) && sameText(this.plugin.schemas.scopeOf(f) || "", this.dbName));
+  }
+
+  fm(f) {
+    return (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {};
+  }
+
+  buildRows() {
+    const schemas = this.plugin.schemas;
+    const byValue = new Map();
+    for (const f of this.pages()) {
+      const fm = this.fm(f);
+      const k = schemas.fmKey(fm, this.prop);
+      const v = k ? asString(asList(fm[k])[0]).trim() : "";
+      const key = v.toLowerCase();
+      if (!byValue.has(key)) byValue.set(key, { value: v, files: [], missing: 0, used: new Map() });
+      const r = byValue.get(key);
+      r.files.push(f);
+      const icon = asString(fm.icon).trim();
+      if (!icon) r.missing++;
+      else r.used.set(icon, (r.used.get(icon) || 0) + 1);
+    }
+    // icons from the database's templates
+    const fromTemplates = new Map();
+    const root = obsidian.normalizePath(`${this.plugin.settings.templatesFolder || TEMPLATES_ROOT}/${this.dbName}`) + "/";
+    for (const t of this.app.vault.getMarkdownFiles().filter((f) => f.path.startsWith(root))) {
+      const fm = this.fm(t);
+      const k = schemas.fmKey(fm, this.prop);
+      const v = k ? asString(asList(fm[k])[0]).trim().toLowerCase() : "";
+      const icon = asString(fm.icon).trim();
+      if (v && icon && !fromTemplates.has(v)) fromTemplates.set(v, icon);
+    }
+    this.rows = [...byValue.entries()].map(([key, r]) => {
+      const common = [...r.used.entries()].sort((a, b) => b[1] - a[1])[0];
+      const icon = fromTemplates.get(key) || (common ? common[0] : "");
+      return { ...r, icon, apply: !!icon && r.missing > 0 };
+    }).sort((a, b) => (a.value ? 0 : 1) - (b.value ? 0 : 1) || b.files.length - a.files.length);
+  }
+
+  onOpen() {
+    this.modalEl.addClass("nk-icons-modal");
+    this.titleEl.setText("Set page icons by property value");
+    this.draw();
+  }
+
+  draw() {
+    const { contentEl } = this;
+    contentEl.empty();
+    this.buildRows();
+    new obsidian.Setting(contentEl).setName("Database").addDropdown((d) => {
+      for (const n of this.databases()) d.addOption(n, n);
+      d.setValue(this.dbName).onChange((v) => { this.dbName = v; this.draw(); });
+    });
+    new obsidian.Setting(contentEl).setName("Property").setDesc("Pages with the same value get the same icon.").addText((t) => {
+      t.setValue(this.prop);
+      t.inputEl.onchange = () => { this.prop = t.getValue().trim() || "Topic"; this.draw(); };
+    });
+    new obsidian.Setting(contentEl).setName("Replace icons that are already set").addToggle((t) => t.setValue(this.replace).onChange((v) => { this.replace = v; this.drawList(); }));
+    this.listEl = contentEl.createDiv({ cls: "nk-icons-list" });
+    this.drawList();
+    const btns = contentEl.createDiv({ cls: "modal-button-container" });
+    this.applyBtn = btns.createEl("button", { cls: "mod-cta", text: "Apply" });
+    this.applyBtn.onclick = () => this.apply();
+    btns.createEl("button", { text: "Cancel" }).onclick = () => this.close();
+    this.updateButton();
+  }
+
+  drawList() {
+    const list = this.listEl;
+    list.empty();
+    if (!this.rows.length) list.createDiv({ cls: "nk-icons-empty", text: `No pages in ${this.dbName}.` });
+    for (const r of this.rows) {
+      const row = list.createDiv({ cls: "nk-icons-row" });
+      const cb = row.createEl("input", { type: "checkbox" });
+      cb.checked = r.apply;
+      cb.onchange = () => { r.apply = cb.checked; this.updateButton(); };
+      const ic = row.createDiv({ cls: "nk-icons-pick", attr: { "aria-label": "Choose icon" } });
+      if (!(r.icon && renderIconValue(ic, r.icon))) { setIconSafe(ic, ["image-plus", "smile-plus"]); ic.addClass("is-empty"); }
+      ic.onclick = () => {
+        this.plugin.openIconPicker({
+          current: r.icon,
+          write: async (value) => { r.icon = value || ""; r.apply = !!r.icon; this.drawList(); this.updateButton(); },
+        }, "icon", ic);
+      };
+      const label = row.createDiv({ cls: "nk-icons-label" });
+      if (r.value) renderOptionPill(label, r.value, this.plugin.schemas.colorOf(this.prop, r.value, this.dbName) || "default");
+      else label.createSpan({ cls: "nk-icons-none", text: `No ${this.prop}` });
+      const n = this.replace ? r.files.length : r.missing;
+      row.createDiv({ cls: "nk-icons-count", text: `${r.files.length} page${r.files.length === 1 ? "" : "s"}, ${r.missing} without an icon` + (r.apply && r.icon ? ` · ${n} will change` : "") });
+    }
+  }
+
+  targets() {
+    const out = [];
+    for (const r of this.rows) {
+      if (!r.apply || !r.icon) continue;
+      for (const f of r.files) {
+        const cur = asString(this.fm(f).icon).trim();
+        if (cur === r.icon || (cur && !this.replace)) continue;
+        out.push({ file: f, icon: r.icon });
+      }
+    }
+    return out;
+  }
+
+  updateButton() {
+    if (!this.applyBtn) return;
+    const n = this.targets().length;
+    this.applyBtn.setText(n ? `Set icons on ${n} page${n === 1 ? "" : "s"}` : "Apply");
+    this.applyBtn.disabled = !n;
+  }
+
+  async apply() {
+    const todo = this.targets();
+    this.close();
+    let n = 0;
+    for (const t of todo) {
+      try {
+        await this.app.fileManager.processFrontMatter(t.file, (fm) => { fm.icon = t.icon; });
+        n++;
+      } catch (e) {
+        console.error("[notion-style-kanban] couldn't set the icon on " + t.file.path, e);
+      }
+    }
+    new obsidian.Notice(`Set the icon on ${n} page${n === 1 ? "" : "s"}.`);
+  }
+
+  onClose() {
+    this.contentEl.empty();
+  }
+}
+
 // ---------- plugin ----------
 
 // the .base file a board belongs to (the leaf whose container holds this view)
@@ -2048,7 +2524,7 @@ class PropertyPanel {
 
 // ---------- Notion-style view tabs above every base ----------
 
-const VIEW_TYPE_ICONS = { table: "table", cards: "layout-grid", list: "list", kanban: "square-kanban", "notion-kanban": "square-kanban", map: "map" };
+const VIEW_TYPE_ICONS = { table: "table", cards: "layout-grid", list: "list", kanban: "square-kanban", "notion-kanban": "square-kanban", "notion-table": "table", map: "map" };
 
 class ViewTabsBar {
   constructor(plugin) {
@@ -6411,6 +6887,15 @@ class NotionStyleKanbanPlugin extends obsidian.Plugin {
       },
     });
     this.addCommand({
+      id: "set-icons-by-value",
+      name: "Set page icons by property value (e.g. Topic)",
+      callback: () => {
+        const f = this.app.workspace.getActiveFile();
+        const db = (f && this.schemas.scopeOf(f)) || "Notes Database";
+        new IconsByValueModal(this, db, "Topic").open();
+      },
+    });
+    this.addCommand({
       id: "merge-notes-status",
       name: "Move \"Notes Status\" back into Status",
       callback: () => this.mergeNotesStatus(),
@@ -6424,6 +6909,12 @@ class NotionStyleKanbanPlugin extends obsidian.Plugin {
       icon: "square-kanban",
       factory: (controller, containerEl) => new NotionKanbanView(controller, containerEl, this),
       options: viewOptions,
+    });
+    this.registerBasesView(TABLE_VIEW_TYPE, {
+      name: "Notion Table",
+      icon: "table",
+      factory: (controller, containerEl) => new NotionTableView(controller, containerEl, this),
+      options: tableViewOptions,
     });
   }
 }
