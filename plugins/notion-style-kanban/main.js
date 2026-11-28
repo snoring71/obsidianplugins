@@ -4876,10 +4876,10 @@ function dayWord(d, now) {
   const weeks = Math.floor(d.clone().startOf("day").diff(weekStart, "days") / 7);
   const name = WEEKDAY_FULL[d.day()];
   const cap = name[0].toUpperCase() + name.slice(1);
-  // past days: "Last Wednesday" for up to a week back, so two days never share a name
-  if (diff < 0 && diff >= -7 && weeks >= -1) return "Last " + cap;
-  if (diff > 0 && weeks === 0) return cap;
-  if (diff > 0 && weeks === 1) return "Next " + cap;
+  // by week, not by distance: last week "Last Thursday", this week "Thursday" (even if passed), next week "Next Thursday"
+  if (weeks === -1) return "Last " + cap;
+  if (weeks === 0) return cap;
+  if (weeks === 1) return "Next " + cap;
   return d.format("MMMM D, YYYY");
 }
 
