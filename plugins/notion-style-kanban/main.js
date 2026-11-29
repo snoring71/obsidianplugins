@@ -3306,7 +3306,8 @@ const adoptButton = (tag) => ({
   }],
 });
 const SET_DONE = { label: "Set this item's status to Done", icon: "check", steps: [{ action: "edit-properties", changes: [{ property: "Status", mode: "set", value: "Done" }] }] };
-const nestedBlock = (btn) => buttonBlock(normalizeButton(btn)).replace(/\n$/, "").split("\n").map((l) => "\t" + l).join("\n");
+// Not indented under the checklist item: an indented block shows an empty code line with a guide line above the button
+const nestedBlock = (btn) => buttonBlock(normalizeButton(btn)).replace(/\n$/, "");
 
 // The buttons on the RM Tasks templates in Notion (read 2026-11-27)
 const BUILTIN_BUTTONS = [

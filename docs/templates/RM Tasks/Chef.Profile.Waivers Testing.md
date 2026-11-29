@@ -81,16 +81,16 @@ steps:
 ```
 
 - [ ] Confirm that CCB is approved during meeting on Thursday at 1PM
-	```notion-button
-	label: Remove "Waiting for CCB meeting" tag
-	icon: x
-	steps:
-	  - action: edit-properties
-	    changes:
-	      - property: Tag
-	        mode: remove
-	        value: Waiting for CCB meeting
-	```
+```notion-button
+label: Remove "Waiting for CCB meeting" tag
+icon: x
+steps:
+  - action: edit-properties
+    changes:
+      - property: Tag
+        mode: remove
+        value: Waiting for CCB meeting
+```
 - [ ] Deploy to Chef COM
 - [ ] Deploy to Chef MIL
 - [ ] Update the Chef sheet on the BCM with the new approved version

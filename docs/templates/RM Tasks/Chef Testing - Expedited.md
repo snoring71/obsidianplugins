@@ -79,16 +79,16 @@ steps:
 ```
 
 - [ ] Confirm that CCB is approved during meeting on Thursday at 1PM
-	```notion-button
-	label: Remove "Waiting for CCB meeting" tag
-	icon: x
-	steps:
-	  - action: edit-properties
-	    changes:
-	      - property: Tag
-	        mode: remove
-	        value: Waiting for CCB meeting
-	```
+```notion-button
+label: Remove "Waiting for CCB meeting" tag
+icon: x
+steps:
+  - action: edit-properties
+    changes:
+      - property: Tag
+        mode: remove
+        value: Waiting for CCB meeting
+```
 - [ ] Queue up: production
 - [ ] Check results: production
 - [ ] Deploy to Chef COM

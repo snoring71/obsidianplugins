@@ -22,27 +22,27 @@ title: "RM Install Request -"
 ---
 - [ ] Draft install request form
 - [ ] Send draft to Lindsey and other interested parties for review
-	```notion-button
-	label: Add "Waiting for feedback" tag
-	icon: tag
-	steps:
-	  - action: edit-properties
-	    changes:
-	      - property: Tag
-	        mode: add
-	        value: Waiting for feedback
-	```
+```notion-button
+label: Add "Waiting for feedback" tag
+icon: tag
+steps:
+  - action: edit-properties
+    changes:
+      - property: Tag
+        mode: add
+        value: Waiting for feedback
+```
 - [ ] Get approval
-	```notion-button
-	label: Remove "Waiting for feedback" tag
-	icon: x
-	steps:
-	  - action: edit-properties
-	    changes:
-	      - property: Tag
-	        mode: remove
-	        value: Waiting for feedback
-	```
+```notion-button
+label: Remove "Waiting for feedback" tag
+icon: x
+steps:
+  - action: edit-properties
+    changes:
+      - property: Tag
+        mode: remove
+        value: Waiting for feedback
+```
 - [ ] Send completed install request form to Alyssa P and *ScriptPro Sales Operations* DL, adding anyone else involved in the project including product owner(s) and site’s Account Manager
 
 ---
