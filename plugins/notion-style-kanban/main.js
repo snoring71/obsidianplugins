@@ -159,6 +159,7 @@ const NOTION_ICON_MAP = {
   "person-feminine": ["user-round", "user"], "movie-camera": ["video", "clapperboard"], folder: ["folder"],
   "video-game": ["gamepad-2", "gamepad"], shell: ["shell"], banana: ["banana"],
   "video-game-classic": ["joystick", "gamepad"], cd: ["disc"],
+  "triangle-dashed": ["triangle-dashed", "triangle"], git: ["git-branch", "git-fork"],
 };
 // Notion's eject icon has no Lucide twin
 try {
@@ -1012,11 +1013,25 @@ class NotionTableView extends obsidian.BasesView {
       while (p && !seen.has(p)) { seen.add(p); p = parentOf.get(p); }
       if (p) parentOf.delete(path);
     }
+    // A filtered view can match a sub-item but not its parent. Like Notion, show the parent
+    // anyway, dimmed, so the sub-item keeps its place (only parents from the same database).
+    const ctx = new Map();
+    const db = this.scope || this.plugin.schemas.scopeOf(this.boardBaseFile());
+    for (const e of entries) {
+      if (parentOf.has(e.file.path)) continue;
+      const p = this.linkedFiles(this.fm(e.file), props.par, e.file).find((x) => x !== e.file.path);
+      if (!p || byPath.has(p)) continue;
+      const f = this.app.vault.getAbstractFileByPath(p);
+      if (!(f instanceof obsidian.TFile) || !sameText(this.plugin.schemas.scopeOf(f) || "", db || "")) continue;
+      if (!ctx.has(p)) ctx.set(p, { file: f, ctx: true, getValue: () => null });
+      parentOf.set(e.file.path, p);
+    }
     const kids = new Map();
     const roots = [];
     for (const e of entries) {
       const p = parentOf.get(e.file.path);
       if (!p) { roots.push(e); continue; }
+      if (ctx.has(p) && !kids.has(p)) roots.push(ctx.get(p)); // in its first sub-item's place
       if (!kids.has(p)) kids.set(p, []);
       kids.get(p).push(e);
     }
@@ -1038,7 +1053,8 @@ class NotionTableView extends obsidian.BasesView {
     return this.expanded;
   }
 
-  toggleExpanded(path) {
+  toggleExpanded(path, ctx) {
+    if (ctx) path = "!" + path;
     const ex = this.loadExpanded();
     if (ex.has(path)) ex.delete(path);
     else ex.add(path);
@@ -1053,8 +1069,9 @@ class NotionTableView extends obsidian.BasesView {
       if (seen.has(path)) continue;
       seen.add(path);
       const children = kids.get(path) || [];
-      const open = children.length > 0 && ex.has(path);
-      this.renderRow(body, e, order, { depth, hasKids: children.length > 0, open });
+      // context parents start open (a "!" entry remembers that you closed one)
+      const open = children.length > 0 && (e.ctx ? !ex.has("!" + path) : ex.has(path));
+      this.renderRow(body, e, order, { depth, hasKids: children.length > 0, open, ctx: !!e.ctx });
       if (open) this.renderTree(body, children, kids, order, depth + 1, seen);
     }
   }
@@ -1062,7 +1079,7 @@ class NotionTableView extends obsidian.BasesView {
   renderRow(table, e, order, nest) {
     const file = e.file;
     const fm = this.fm(file);
-    const row = table.createDiv({ cls: "nt-row" + (nest && nest.depth ? " is-sub-item" : "") });
+    const row = table.createDiv({ cls: "nt-row" + (nest && nest.depth ? " is-sub-item" : "") + (nest && nest.ctx ? " is-context" : "") });
     row.oncontextmenu = (ev) => {
       ev.preventDefault();
       const menu = new obsidian.Menu();
@@ -1084,7 +1101,7 @@ class NotionTableView extends obsidian.BasesView {
       setIconSafe(tog, ["chevron-right"]);
       if (nest.hasKids) {
         tog.setAttr("aria-label", nest.open ? "Hide sub-items" : "Show sub-items");
-        tog.onclick = (ev) => { ev.stopPropagation(); this.toggleExpanded(file.path); };
+        tog.onclick = (ev) => { ev.stopPropagation(); this.toggleExpanded(file.path, nest.ctx); };
       }
     }
     const icon = cell.createSpan({ cls: "nt-title-icon" });

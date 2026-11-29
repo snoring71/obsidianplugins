@@ -62,25 +62,176 @@ views:
     wrapCells: false
     subItemsProperty: Sub-item
     parentProperty: Parent item
-  - type: table
-    name: Table View
+  - type: notion-table
+    name: FreeFileSync
+    filters:
+      and:
+        - 'if(note.Details, note.Details.toString().contains("FreeFileSync"), false)'
     order:
       - file.name
-      - Parent item
-      - Subtype
-      - Details
-      - Local Location
-      - Sub-item
-      - Backup Frequency
       - Importance
       - Type
+      - Subtype
       - Backup Status
+      - Details
+      - Local Location
       - Backup Location
+      - Backup Frequency
       - Last Backup Date
+    sort:
+      - property: formula.Description
+        direction: ASC
+    columnSize:
+      file.name: 344
+      note.Importance: 134
+      note.Type: 100
+      note.Subtype: 115
+      note.Backup Status: 200
+      note.Details: 200
+      note.Local Location: 200
+      note.Backup Location: 200
+      note.Backup Frequency: 200
+      note.Last Backup Date: 200
+    defaultIcon: file-text
+    wrapCells: false
+    subItemsProperty: Sub-item
+    parentProperty: Parent item
   - type: notion-table
-    name: View
+    name: Cloud (All)
+    filters:
+      and:
+        - 'if(note.Type, note.Type.contains("Cloud"), false)'
     order:
       - file.name
+      - Importance
+      - Type
+      - Subtype
       - Backup Status
+      - Details
+      - Local Location
       - Backup Location
+      - Backup Frequency
       - Last Backup Date
+    sort:
+      - property: formula.Description
+        direction: ASC
+    columnSize:
+      file.name: 344
+      note.Importance: 134
+      note.Type: 100
+      note.Subtype: 115
+      note.Backup Status: 200
+      note.Details: 200
+      note.Local Location: 200
+      note.Backup Location: 200
+      note.Backup Frequency: 200
+      note.Last Backup Date: 200
+    defaultIcon: file-text
+    wrapCells: false
+    subItemsProperty: Sub-item
+    parentProperty: Parent item
+  - type: notion-table
+    name: Google Drive
+    filters:
+      and:
+        - 'if(note.Type, note.Type.contains("Cloud"), false)'
+        - 'if(note.Subtype, note.Subtype.contains("Google Drive"), false)'
+    order:
+      - file.name
+      - Importance
+      - Type
+      - Subtype
+      - Backup Status
+      - Details
+      - Local Location
+      - Backup Location
+      - Backup Frequency
+      - Last Backup Date
+    sort:
+      - property: formula.Description
+        direction: ASC
+    columnSize:
+      file.name: 344
+      note.Importance: 134
+      note.Type: 100
+      note.Subtype: 115
+      note.Backup Status: 200
+      note.Details: 200
+      note.Local Location: 200
+      note.Backup Location: 200
+      note.Backup Frequency: 200
+      note.Last Backup Date: 200
+    defaultIcon: file-text
+    wrapCells: false
+    subItemsProperty: Sub-item
+    parentProperty: Parent item
+  - type: notion-table
+    name: iCloud
+    filters:
+      and:
+        - 'if(note.Type, note.Type.contains("Cloud"), false)'
+        - 'if(note.Subtype, note.Subtype.contains("iCloud"), false)'
+    order:
+      - file.name
+      - Importance
+      - Type
+      - Subtype
+      - Backup Status
+      - Details
+      - Local Location
+      - Backup Location
+      - Backup Frequency
+      - Last Backup Date
+    sort:
+      - property: formula.Description
+        direction: ASC
+    columnSize:
+      file.name: 344
+      note.Importance: 134
+      note.Type: 100
+      note.Subtype: 115
+      note.Backup Status: 200
+      note.Details: 200
+      note.Local Location: 200
+      note.Backup Location: 200
+      note.Backup Frequency: 200
+      note.Last Backup Date: 200
+    defaultIcon: file-text
+    wrapCells: false
+    subItemsProperty: Sub-item
+    parentProperty: Parent item
+  - type: notion-table
+    name: GitHub
+    filters:
+      and:
+        - 'if(note.Type, note.Type.contains("Cloud"), false)'
+        - 'if(note.Subtype, note.Subtype.contains("GitHub"), false)'
+    order:
+      - file.name
+      - Importance
+      - Type
+      - Subtype
+      - Backup Status
+      - Details
+      - Local Location
+      - Backup Location
+      - Backup Frequency
+      - Last Backup Date
+    sort:
+      - property: formula.Description
+        direction: ASC
+    columnSize:
+      file.name: 344
+      note.Importance: 134
+      note.Type: 100
+      note.Subtype: 115
+      note.Backup Status: 200
+      note.Details: 200
+      note.Local Location: 200
+      note.Backup Location: 200
+      note.Backup Frequency: 200
+      note.Last Backup Date: 200
+    defaultIcon: file-text
+    wrapCells: false
+    subItemsProperty: Sub-item
+    parentProperty: Parent item

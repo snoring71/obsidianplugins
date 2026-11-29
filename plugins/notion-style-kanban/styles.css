@@ -1127,3 +1127,5 @@ body.nk-comments-on .markdown-source-view.is-live-preview .cm-embed-block.cm-cal
 /* image files used as page icons (Notion custom icons) */
 .nk-img-icon img { width: 100%; height: 100%; max-width: 18px; max-height: 18px; object-fit: contain; border-radius: 3px; display: block; }
 .nt-link-icon.nk-img-icon img { max-width: 14px; max-height: 14px; }
+/* a parent shown only because a sub-item matched the view's filter */
+.nt-row.is-context > .nt-td { opacity: 0.5; }
