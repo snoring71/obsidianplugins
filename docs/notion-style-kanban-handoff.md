@@ -149,6 +149,12 @@ Notes can carry their real Notion title in a `title` property; the board, links,
 
 Any property holding a list of links (Completed Tasks, Parent task, Blocked by…) shows one page per line in the properties list.
 
+## View zoom (0.29.0)
+
+Obsidian's iPad and iPhone apps have no page zoom, so wide boards need sideways scrolling. Every `notion-kanban` and `notion-table` view has a small − / % / + control in its bottom-right corner; tapping the percentage resets to 100%. On touch screens a two-finger pinch on the board zooms too, keeping the spot between the fingers in place. Commands: "Zoom in on / Zoom out of / Reset zoom of this board or table view".
+
+The level (40% to 160%) is remembered per view (base path + view name) and per device, in local storage key `nk-view-zoom`, never in data.json, so the iPad can show RM Tasks at 70% while the desktop stays at 100%. It uses CSS `zoom` on `.nk-board` / `.nt-table`, so layout, scrolling, sticky headers and drag-and-drop keep working.
+
 ## Known gaps and next steps
 
 Caveats:
