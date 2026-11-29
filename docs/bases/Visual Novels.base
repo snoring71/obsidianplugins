@@ -1,0 +1,202 @@
+filters:
+  and:
+    - note["base"] == link("Visual Novels.base")
+    - not:
+        - file.inFolder("Templates")
+formulas:
+  Name: if(note.title, note.title, file.name)
+  Series sort: if(note.Series, note.Series.toString().trim().lower(), "")
+  Series empty: if(note.Series, 0, 1)
+  Order sort: if(note.Order, number(note.Order.toString().split(",")[0].trim()), 0)
+  Name sort: formula.Name.toString().trim().lower()
+properties:
+  file.name:
+    displayName: Name
+  Installed on Deck:
+    displayName: Installed on Deck
+  SD Size:
+    displayName: SD Size
+  Steam:
+    displayName: Steam
+  SD Install Location:
+    displayName: SD Install Location
+  Series:
+    displayName: Series
+  Order:
+    displayName: Order
+  Raw Files Location:
+    displayName: Raw Files Location
+  SD Save Location:
+    displayName: SD Save Location
+  Prefix:
+    displayName: Prefix
+  SD Auto Backup:
+    displayName: SD Auto Backup
+  Desktop Save Location:
+    displayName: Desktop Save Location
+  Notes:
+    displayName: Notes
+  Genre:
+    displayName: Genre
+views:
+  - type: notion-table
+    name: Overview
+    order:
+      - file.name
+      - Series
+      - Order
+      - Steam
+      - Installed on Deck
+      - Genre
+      - Notes
+    sort:
+      - property: formula.Series empty
+        direction: ASC
+      - property: formula.Series sort
+        direction: ASC
+      - property: formula.Order sort
+        direction: ASC
+      - property: formula.Name sort
+        direction: ASC
+    columnSize:
+      file.name: 497
+      note.Series: 101
+      note.Order: 100
+      note.Steam: 100
+      note.Installed on Deck: 100
+      note.Genre: 200
+      note.Notes: 200
+    defaultIcon: file-text
+    wrapCells: false
+  - type: notion-table
+    name: Non-Steam
+    filters:
+      and:
+        - 'note.Steam == "No"'
+    order:
+      - file.name
+      - Series
+      - Raw Files Location
+      - Installed on Deck
+      - Prefix
+      - SD Size
+      - SD Install Location
+      - Desktop Save Location
+      - SD Save Location
+      - SD Auto Backup
+      - Genre
+    sort:
+      - property: formula.Series empty
+        direction: ASC
+      - property: formula.Series sort
+        direction: ASC
+      - property: formula.Order sort
+        direction: ASC
+      - property: formula.Name sort
+        direction: ASC
+    columnSize:
+      file.name: 344
+      note.Series: 200
+      note.Raw Files Location: 200
+      note.Installed on Deck: 100
+      note.Prefix: 100
+      note.SD Size: 100
+      note.SD Install Location: 179
+      note.Desktop Save Location: 200
+      note.SD Save Location: 157
+      note.SD Auto Backup: 123
+      note.Genre: 200
+    defaultIcon: file-text
+    wrapCells: false
+  - type: notion-table
+    name: NS Installed on Deck
+    filters:
+      and:
+        - 'note["Installed on Deck"] == "Yes"'
+    order:
+      - file.name
+      - Series
+      - Raw Files Location
+      - Installed on Deck
+      - Prefix
+      - SD Size
+      - SD Install Location
+      - SD Save Location
+      - SD Auto Backup
+      - Genre
+    sort:
+      - property: formula.Name sort
+        direction: ASC
+    columnSize:
+      file.name: 280
+      note.Series: 101
+      note.Raw Files Location: 200
+      note.Installed on Deck: 100
+      note.Prefix: 100
+      note.SD Size: 100
+      note.SD Install Location: 129
+      note.SD Save Location: 200
+      note.SD Auto Backup: 128
+      note.Genre: 176
+    defaultIcon: file-text
+    wrapCells: false
+  - type: notion-table
+    name: All Properties
+    order:
+      - file.name
+      - Series
+      - Steam
+      - Installed on Deck
+      - Genre
+      - SD Auto Backup
+      - Prefix
+      - SD Install Location
+      - SD Save Location
+      - SD Size
+      - Raw Files Location
+      - Desktop Save Location
+      - Notes
+      - Order
+    sort:
+      - property: formula.Series empty
+        direction: ASC
+      - property: formula.Series sort
+        direction: ASC
+      - property: formula.Order sort
+        direction: ASC
+      - property: formula.Name sort
+        direction: ASC
+    columnSize:
+      file.name: 344
+      note.Series: 200
+      note.Steam: 100
+      note.Installed on Deck: 100
+      note.Genre: 200
+      note.SD Auto Backup: 123
+      note.Prefix: 100
+      note.SD Install Location: 179
+      note.SD Save Location: 157
+      note.SD Size: 100
+      note.Raw Files Location: 200
+      note.Desktop Save Location: 200
+      note.Notes: 200
+      note.Order: 200
+    defaultIcon: file-text
+    wrapCells: false
+  - type: table
+    name: Table View
+    order:
+      - file.name
+      - Series
+      - Order
+      - Steam
+      - Installed on Deck
+      - Genre
+      - Notes
+      - SD Size
+      - SD Install Location
+      - Raw Files Location
+      - SD Save Location
+      - Prefix
+      - SD Auto Backup
+      - Desktop Save Location
