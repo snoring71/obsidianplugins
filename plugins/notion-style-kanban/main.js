@@ -149,8 +149,6 @@ const NOTION_ICON_MAP = {
   stop: ["octagon"], play: ["play"], "arrow-right": ["arrow-right"], "question-mark": ["circle-help", "help-circle"],
   database: ["database"], categories: ["shapes", "layout-grid"], clipping: ["clipboard"], checklist: ["list-checks"],
   archive: ["archive"], "clipboard": ["clipboard"],
-  // Visual Novels view tabs and database icon (0.25.5)
-  add: ["plus"], skull: ["skull"], daisy: ["flower-2", "flower"],
   // Backup Strategy page icons (0.25.0)
   "list-indent": ["list-indent-increase", "indent"], key: ["key-round", "key"], cloud: ["cloud"],
   eject: ["nk-eject"], "photo-landscape": ["image"], translate: ["languages"], extension: ["puzzle"],
