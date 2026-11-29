@@ -45,7 +45,7 @@ View icons are the ones set on the view tab bar. Everything else is in `data.jso
 | `favorites` | starred paths (a page's or database's folder) |
 | `icons` | icons for databases and folders, by path |
 | `closedSections` | collapsed section headers |
-| `seeded`, `placed` | first-run flags |
+| `seeded` | first-run flag for the Notion seed. (`placed` is no longer used: whether the panel was already put in the left sidebar is remembered per device, because each device has its own layout.) |
 
 On first run the Private order and icons are copied from Notion's sidebar (RM Tasks, Notes Database,
 Release Management, Reference Library, To-Do List, Scratch Pad, Personal, Backup Strategy, Backup
