@@ -53,6 +53,15 @@ How it runs:
 - When you first set or change a schedule, only future runs are made.
 - Command **Make any due repeating-template notes now** runs the check immediately.
 
+### Getting notified when a repeating template makes a note (0.24.0)
+
+Like Notion, where an @mention of yourself in a template pings you when the repeat runs. Set **Settings → Notion-style Kanban → Your name for mentions** (e.g. `Zach Angelacos`; several names or email addresses separated by commas). Then any repeating template that mentions you notifies you:
+
+- A mention is an imported person link, `[Zach Angelacos](mailto:…)`, or plain text `@Zach Angelacos`. Mentions in frontmatter and code blocks (e.g. `notion-button` blocks) don't count.
+- **On your phone:** the scheduled runs of those templates are added to the phone-push list (see [reminder-push-setup.md](reminder-push-setup.md)), so the Cloudflare worker pushes at the scheduled time even when Obsidian is closed on every device. The push shows the new note's title and the text of the line with the mention, and opens the database. The note itself is made the next time Obsidian is open somewhere.
+- **In Obsidian:** when the note is made, it goes in the inbox as "Mentioned you" (one entry per run, synced across devices) and, if it's on time, shows a notice and a desktop notification. Only the device that makes the note notifies, and a run is only made once (see `template-run` above), so you don't get one per device.
+- Notes you make yourself from a template (New ▾, the picker) don't notify.
+
 ## Templates brought over from Notion (2026-11-27)
 
 `docs/templates/<database>/` holds the converted templates that were copied to the vault's `Templates/`: Backup Strategy (3), Backup Tasks (4), Notes Database (15), RM Tasks (34 plus the 11 button sub-task templates), To-Do List (1). Deprecated and "Untitled" Notion templates were skipped. Notion buttons in them are now `notion-button` blocks. Notion's "@Today" in a template name became `{{today:YYYY-MM-DD}}` in `title`.

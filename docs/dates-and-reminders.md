@@ -71,3 +71,7 @@ The `[[` menu (in notes and in comments) and the @ menu use the same search:
 - If nothing matches word for word, it falls back to fuzzy matching, so typos still find something.
 - It steps aside for headings (`#`), blocks (`^`), aliases (`|`) and embeds (`![[`), which Obsidian's own menu handles.
 - To go back to Obsidian's own `[[` menu, turn off Settings → "Smarter [[ link suggestions".
+
+## Mentions from repeating templates (0.24.0)
+
+The inbox also gets "Mentioned you" entries when a repeating template makes a note that mentions you, and those runs are pushed to your phone on schedule. See [templates.md](templates.md#getting-notified-when-a-repeating-template-makes-a-note-0240).
