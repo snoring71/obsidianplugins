@@ -7491,14 +7491,31 @@ class SidebarNav {
       menu.addItem((i) => i.setTitle(fav ? "Remove from Favorites" : "Add to Favorites").setIcon(fav ? "star-off" : "star")
         .onClick(() => this.toggleFavorite(file.path)));
     }));
-    // first run: put the panel in the left sidebar, next to the file explorer
+    // first run on each device: put the panel in the left sidebar, next to the file explorer.
+    // The layout is per device (workspace.json / workspace-mobile.json are not shared by Sync),
+    // so "already placed" is remembered on this device, not in the synced data.json.
     this.app.workspace.onLayoutReady(() => {
-      const c = this.conf();
-      if (this.app.workspace.getLeavesOfType(SIDEBAR_VIEW).length || c.placed) return;
-      c.placed = true;
-      this.saveSoon();
+      if (this.app.workspace.getLeavesOfType(SIDEBAR_VIEW).length) { this.setPlacedHere(); return; }
+      if (this.placedHere()) return;
+      this.setPlacedHere();
       this.reveal();
     });
+  }
+
+  placedHere() {
+    try {
+      const a = this.app;
+      if (typeof a.loadLocalStorage === "function") return !!a.loadLocalStorage("nk-sidebar-placed");
+      return !!window.localStorage.getItem("nk-sidebar-placed:" + a.vault.getName());
+    } catch (e) { return false; }
+  }
+
+  setPlacedHere() {
+    try {
+      const a = this.app;
+      if (typeof a.saveLocalStorage === "function") a.saveLocalStorage("nk-sidebar-placed", "1");
+      else window.localStorage.setItem("nk-sidebar-placed:" + a.vault.getName(), "1");
+    } catch (e) {}
   }
 
   unload() {
