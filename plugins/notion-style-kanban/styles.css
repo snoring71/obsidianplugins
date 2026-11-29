@@ -1205,6 +1205,8 @@ body:not(.is-mobile) .nk-sb-row.is-expandable:hover .nk-sb-icon { visibility: hi
   font-size: 12px;
 }
 .nk-zoom:hover, .nk-zoom.is-zoomed { opacity: 1; }
+/* desktop: Obsidian's status bar (backlinks, sync) floats over the bottom-right corner */
+body:not(.is-mobile) .nk-zoom { bottom: calc(10px + var(--nk-status-bar-h, 30px) + var(--view-bottom-spacing, 0px)); }
 .nk-zoom-btn { width: 24px; height: 24px; padding: 4px; display: inline-flex; align-items: center; justify-content: center; }
 .nk-zoom-btn svg { width: 14px; height: 14px; }
 .nk-zoom-label { min-width: 38px; text-align: center; color: var(--text-muted); cursor: pointer; font-variant-numeric: tabular-nums; }

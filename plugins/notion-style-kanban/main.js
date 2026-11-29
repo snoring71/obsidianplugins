@@ -1411,7 +1411,7 @@ NotionKanbanView.prototype.boardBaseFile = function () {
 // level is kept in this device's local storage (not data.json), so the iPad can show a
 // view smaller while the desktop keeps it at 100%.
 const ZOOM_STORE = "nk-view-zoom";
-const ZOOM_MIN = 0.4, ZOOM_MAX = 1.6, ZOOM_STEP = 0.1;
+const ZOOM_MIN = 0.4, ZOOM_MAX = 1.6, ZOOM_STEP = 0.05;
 const clampZoom = (z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100));
 function loadZoomMap(app) {
   try {
@@ -1467,6 +1467,12 @@ const ViewZoom = {
     if (!this.plugin.zoomViews) this.plugin.zoomViews = new Set();
     this.plugin.zoomViews.add(this);
     this.containerEl.addClass("nk-zoom-host");
+    // keep clear of the desktop status bar (its height varies with font size)
+    try {
+      const sb = document.querySelector(".status-bar");
+      const h = sb && sb.offsetParent !== null ? sb.getBoundingClientRect().height : 0;
+      if (h) this.containerEl.style.setProperty("--nk-status-bar-h", Math.ceil(h + 4) + "px");
+    } catch (e) {}
     const bar = (this.zoomEl = this.containerEl.createDiv({ cls: "nk-zoom" }));
     const btn = (icon, label, fn) => {
       const b = bar.createDiv({ cls: "nk-zoom-btn clickable-icon", attr: { "aria-label": label } });
