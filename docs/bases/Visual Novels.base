@@ -187,16 +187,16 @@ views:
     name: Table View
     order:
       - file.name
-      - Installed on Deck
-      - SD Size
-      - Steam
-      - SD Install Location
       - Series
       - Order
+      - Steam
+      - Installed on Deck
+      - Genre
+      - Notes
+      - SD Size
+      - SD Install Location
       - Raw Files Location
       - SD Save Location
       - Prefix
       - SD Auto Backup
       - Desktop Save Location
-      - Notes
-      - Genre
