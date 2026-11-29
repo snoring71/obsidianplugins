@@ -4772,6 +4772,37 @@ class TemplateLibrary {
 
   // ----- repeats -----
 
+  // the next scheduled runs of repeating templates that mention you, for the phone-push list:
+  // the worker pushes them on time even if Obsidian is closed everywhere (the note is made when
+  // Obsidian next opens). [{ runId, fireAt, title, text, db }]
+  upcomingMentionRuns(until, perTemplate) {
+    const rc = this.plugin.reminders;
+    if (!rc || !rc.templateMentions.size) return [];
+    const out = [];
+    const now = obsidian.moment();
+    for (const db of this.databases()) {
+      for (const t of this.templates(db)) {
+        const mention = t.repeat && rc.templateMentions.get(t.file.path);
+        if (!mention) continue;
+        const lastRaw = t.fm[REPEAT_LAST_KEY];
+        const last = lastRaw ? obsidian.moment(String(lastRaw), [SLOT_FORMAT, "YYYY-MM-DDTHH:mm:ss", "YYYY-MM-DD HH:mm", "YYYY-MM-DD"]) : null;
+        let s = nextRepeat(t.repeat, last && last.isValid() && last.isAfter(now) ? last : now);
+        const rawTitle = t.fm[TITLE_KEY] !== undefined ? String(t.fm[TITLE_KEY] || "") : t.file.basename;
+        for (let n = 0; s && n < (perTemplate || 10) && s.valueOf() < until; n++) {
+          out.push({
+            runId: `${db.name}/${t.name}@${s.format(SLOT_FORMAT)}`,
+            fireAt: s.valueOf(),
+            title: expandVars(rawTitle, null, s).replace(/\s+/g, " ").trim() || t.name,
+            text: mention.text || "Mentioned you",
+            db,
+          });
+          s = nextRepeat(t.repeat, s);
+        }
+      }
+    }
+    return out;
+  }
+
   runIds() {
     const ids = new Set();
     for (const f of this.app.vault.getMarkdownFiles()) {
@@ -4785,6 +4816,7 @@ class TemplateLibrary {
     if (this.running) return;
     this.running = true;
     let made = 0;
+    const createdRuns = [];
     try {
       const now = obsidian.moment();
       let ids = null;
@@ -4809,7 +4841,8 @@ class TemplateLibrary {
           for (const slot of due) {
             const runId = `${db.name}/${t.name}@${slot.format(SLOT_FORMAT)}`;
             if (ids.has(runId)) continue;
-            await this.create(db, t, { now: slot, open: "none", runId });
+            const note = await this.create(db, t, { now: slot, open: "none", runId });
+            createdRuns.push({ note, slot, runId });
             ids.add(runId);
             made++;
           }
@@ -4823,6 +4856,9 @@ class TemplateLibrary {
       this.running = false;
     }
     if (made) new obsidian.Notice(`Made ${made} note${made === 1 ? "" : "s"} from repeating templates`);
+    if (createdRuns.length && this.plugin.reminders) {
+      try { await this.plugin.reminders.addMentions(createdRuns); } catch (e) { console.error("[notion-style-kanban] mention notifications", e); }
+    }
     else if (manual) new obsidian.Notice("No repeating templates are due.");
   }
 }
@@ -6468,6 +6504,43 @@ function propReminderTime(v) {
   return t.isValid() ? t.valueOf() : null;
 }
 
+// ----- mentions of you (Notion's "@Zach" in a repeating template pings Zach) -----
+// Names (or email addresses) in Settings → "Your name for mentions". A mention is an imported
+// person link [Name](mailto:…) or plain @Name text.
+
+function myMentionNames(settings) {
+  return String((settings && settings.mentionNames) || "").split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
+}
+
+function escapeRe(x) { return String(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+function safeDecode(x) { try { return decodeURIComponent(x); } catch (e) { return x; } }
+
+// the first line (outside frontmatter and code blocks) that mentions you: { line, text } or null
+function findMyMention(text, names) {
+  if (!text || !names || !names.length) return null;
+  const want = new Set(names.map((n) => n.toLowerCase()));
+  const linkRe = /\[([^\]]+)\]\(mailto:([^)\s]+)\)/gi;
+  const atRe = new RegExp("@(?:" + names.map(escapeRe).join("|") + ")(?![\\w])", "gi");
+  const lines = String(text).split("\n");
+  let i = 0;
+  if (/^---\s*$/.test(lines[0] || "")) { i = 1; while (i < lines.length && !/^---\s*$/.test(lines[i])) i++; i++; }
+  let fence = null;
+  for (; i < lines.length; i++) {
+    const line = lines[i];
+    const f = line.match(/^\s*(?:>\s*)*(`{3,}|~{3,})/);
+    if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = null; continue; }
+    if (fence) continue;
+    let hit = false;
+    let rest = line.replace(linkRe, (all, label, addr) => {
+      if (want.has(label.trim().toLowerCase()) || want.has(safeDecode(addr).trim().toLowerCase())) { hit = true; return ""; }
+      return all;
+    });
+    rest = rest.replace(atRe, () => { hit = true; return ""; });
+    if (hit) return { line: i, text: plainContext(rest, "") };
+  }
+  return null;
+}
+
 function entryIsRead(e) { return (e.readAt || 0) > (e.unreadAt || 0); }
 
 function mergeInbox(a, b) {
@@ -6487,6 +6560,7 @@ class ReminderCenter {
     this.plugin = plugin;
     this.app = plugin.app;
     this.byFile = new Map(); // path -> [reminder]
+    this.templateMentions = new Map(); // template path -> { line, text } where it mentions you
     this.ready = false;
     this.pending = new Set();
   }
@@ -6512,8 +6586,8 @@ class ReminderCenter {
     p.registerEvent(this.app.vault.on("modify", queue));
     p.registerEvent(this.app.vault.on("create", queue));
     p.registerEvent(this.app.metadataCache.on("changed", queue));
-    p.registerEvent(this.app.vault.on("delete", (f) => { if (this.byFile.delete(f.path)) this.changed(); }));
-    p.registerEvent(this.app.vault.on("rename", (f, old) => { this.byFile.delete(old); this.queueScan(f); }));
+    p.registerEvent(this.app.vault.on("delete", (f) => { const a = this.byFile.delete(f.path), b = this.templateMentions.delete(f.path); if (a || b) this.changed(); }));
+    p.registerEvent(this.app.vault.on("rename", (f, old) => { this.byFile.delete(old); this.templateMentions.delete(old); this.queueScan(f); }));
     p.registerInterval(window.setInterval(() => this.check(), 20000));
     p.registerDomEvent(document, "visibilitychange", () => { if (document.visibilityState === "visible") window.setTimeout(() => this.check(), 1500); });
 
@@ -6583,6 +6657,10 @@ class ReminderCenter {
       out.push({ id: `prop|${key}|${fireAt}|${fm["notion-id"] || file.path}`, kind: "property", path: file.path, line: 0, prop: key, fireAt, text: key });
     }
     if (out.length) this.byFile.set(file.path, out); else this.byFile.delete(file.path);
+    // templates that mention you: their scheduled runs go to the phone-push list
+    const lib = this.plugin.templates;
+    const mention = lib && file.path.startsWith(lib.root + "/") ? findMyMention(text, myMentionNames(this.settings)) : null;
+    if (mention) this.templateMentions.set(file.path, mention); else this.templateMentions.delete(file.path);
   }
 
   all() {
@@ -6627,15 +6705,42 @@ class ReminderCenter {
     this.refreshViews();
   }
 
+  // notes a repeating template just made that mention you: [{ note, slot (moment), runId }]
+  async addMentions(made) {
+    const names = myMentionNames(this.settings);
+    if (!names.length || !made.length) return;
+    const now = Date.now();
+    const fresh = [];
+    for (const { note, slot, runId } of made) {
+      let text = "";
+      try { text = await this.app.vault.read(note); } catch (e) { continue; }
+      const m = findMyMention(text, names);
+      if (!m) continue;
+      fresh.push({ id: "mention|" + runId, kind: "mention", path: note.path, line: m.line, title: displayTitle(note, this.app), text: m.text || "Mentioned you", fireAt: slot.valueOf(), firedAt: now });
+    }
+    if (!fresh.length) return;
+    this.settings.inbox = mergeInbox(this.settings.inbox || [], fresh);
+    await this.plugin.saveData(this.plugin.settings);
+    const recent = fresh.filter((e) => now - e.fireAt < 10 * 60 * 1000);
+    for (const e of recent.slice(0, 3)) this.notify(e);
+    const rest = fresh.length - Math.min(recent.length, 3);
+    if (rest > 0) {
+      const n = new obsidian.Notice(`You were mentioned in ${rest}${recent.length ? " more" : ""} new note${rest === 1 ? "" : "s"} from repeating templates. Open the inbox to see them.`, 10000);
+      if (n.noticeEl) n.noticeEl.onclick = () => this.openInbox();
+    }
+    this.refreshViews();
+  }
+
   notify(e) {
+    const mention = e.kind === "mention";
     const label = e.text && e.text !== e.title ? e.text : "";
     const n = new obsidian.Notice("", 15000);
     if (n.noticeEl) {
       n.noticeEl.empty();
       n.noticeEl.addClass("nk-reminder-notice");
       const head = n.noticeEl.createDiv({ cls: "nk-reminder-notice-head" });
-      setIconSafe(head.createSpan(), ["alarm-clock", "bell"]);
-      head.createSpan({ text: "Reminder · " + obsidian.moment(e.fireAt).format("h:mm A") });
+      setIconSafe(head.createSpan(), mention ? ["at-sign", "bell"] : ["alarm-clock", "bell"]);
+      head.createSpan({ text: (mention ? "Mentioned you · " : "Reminder · ") + obsidian.moment(e.fireAt).format("h:mm A") });
       n.noticeEl.createDiv({ cls: "nk-reminder-notice-title", text: e.title });
       if (label) n.noticeEl.createDiv({ cls: "nk-reminder-notice-text", text: label });
       n.noticeEl.onclick = () => this.openEntry(e);
@@ -6643,7 +6748,7 @@ class ReminderCenter {
     if (this.settings.desktopNotifications !== false && obsidian.Platform.isDesktopApp && typeof Notification !== "undefined") {
       try {
         const show = () => {
-          const dn = new Notification(e.title, { body: label || "Reminder", silent: false });
+          const dn = new Notification(e.title, { body: label || (mention ? "Mentioned you" : "Reminder"), silent: false });
           dn.onclick = () => { try { window.focus(); } catch (x) { /* ignore */ } this.openEntry(e); };
         };
         if (Notification.permission === "granted") show();
@@ -6751,6 +6856,14 @@ class ReminderPush {
     const horizon = now + 400 * 864e5;
     const vault = encodeURIComponent(this.app.vault.getName());
     const titles = this.s.pushTitles !== false;
+    const runs = this.plugin.templates ? this.plugin.templates.upcomingMentionRuns(horizon, 10) : [];
+    const mentions = runs.map((r) => ({
+      id: hashString("mention|" + r.runId),
+      fireAt: r.fireAt,
+      title: titles ? r.title : "Mentioned you",
+      text: titles ? r.text : "Open Obsidian to see it.",
+      click: titles ? `obsidian://open?vault=${vault}&file=${encodeURIComponent(r.db.base.path)}` : `obsidian://open?vault=${vault}`,
+    }));
     return this.plugin.reminders.all()
       .filter((r) => r.fireAt > now - 5 * 60 * 1000 && r.fireAt < horizon)
       .sort((a, b) => a.fireAt - b.fireAt)
@@ -6766,7 +6879,10 @@ class ReminderPush {
           text: r.kind === "property" ? r.prop : (r.text || "Reminder"),
           click: `obsidian://open?vault=${vault}&file=${encodeURIComponent(r.path)}`,
         };
-      });
+      })
+      .concat(mentions)
+      .sort((a, b) => a.fireAt - b.fireAt)
+      .slice(0, 1000);
   }
 
   async call(path, body) {
@@ -6862,10 +6978,10 @@ class InboxView extends obsidian.ItemView {
       const read = entryIsRead(e);
       const row = list.createDiv({ cls: "nk-inbox-item" + (read ? " is-read" : "") });
       const icon = row.createSpan({ cls: "nk-inbox-icon" });
-      setIconSafe(icon, ["alarm-clock", "bell"]);
+      setIconSafe(icon, e.kind === "mention" ? ["at-sign", "bell"] : ["alarm-clock", "bell"]);
       const main = row.createDiv({ cls: "nk-inbox-main" });
       const top = main.createDiv({ cls: "nk-inbox-top" });
-      top.createSpan({ cls: "nk-inbox-kind", text: "Reminder" });
+      top.createSpan({ cls: "nk-inbox-kind", text: e.kind === "mention" ? "Mentioned you" : "Reminder" });
       top.createSpan({ cls: "nk-inbox-time", text: obsidian.moment(e.fireAt).calendar(null, { sameElse: "MMM D, YYYY [at] h:mm A" }) });
       const file = this.app.vault.getFileByPath(e.path);
       main.createDiv({ cls: "nk-inbox-title", text: file ? displayTitle(file, this.app) : e.title });
@@ -7400,6 +7516,17 @@ class CommentSettingTab extends obsidian.PluginSettingTab {
       .setName("Desktop notifications")
       .setDesc("Show a system notification when a reminder is due, as well as a notice inside Obsidian.")
       .addToggle((t) => t.setValue(st.desktopNotifications !== false).onChange((v) => { st.desktopNotifications = v; save(); }));
+    new obsidian.Setting(containerEl)
+      .setName("Your name for mentions")
+      .setDesc("When a repeating template makes a note that mentions you (an imported person link like [Zach](mailto:…), or @Zach), you get a notification, like Notion's @ mention. Separate several names or email addresses with commas.")
+      .addText((t) => {
+        t.setPlaceholder("Your name").setValue(st.mentionNames || "").onChange(obsidian.debounce((v) => {
+          st.mentionNames = v.trim();
+          save();
+          this.plugin.reminders.scanAll();
+        }, 600, true));
+        t.inputEl.style.width = "220px";
+      });
     new obsidian.Setting(containerEl)
       .setName("Reminder properties")
       .setDesc("Date properties that act as reminders, one per line. A date without a time reminds you at 9:00 AM.")
@@ -8166,8 +8293,10 @@ class NotionStyleKanbanPlugin extends obsidian.Plugin {
   async onExternalSettingsChange() {
     const fresh = (await this.loadData()) || {};
     const localInbox = this.settings.inbox;
+    const names = this.settings.mentionNames;
     Object.assign(this.settings, fresh);
     this.settings.inbox = mergeInbox(localInbox, fresh.inbox);
+    if (this.reminders && this.settings.mentionNames !== names) this.reminders.scanAll();
     if (this.reminders) this.reminders.refreshViews();
     if (this.viewTabs) this.viewTabs.refreshAll();
     this.schemaChanged();
