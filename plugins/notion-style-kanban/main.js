@@ -149,17 +149,48 @@ const NOTION_ICON_MAP = {
   stop: ["octagon"], play: ["play"], "arrow-right": ["arrow-right"], "question-mark": ["circle-help", "help-circle"],
   database: ["database"], categories: ["shapes", "layout-grid"], clipping: ["clipboard"], checklist: ["list-checks"],
   archive: ["archive"], "clipboard": ["clipboard"],
+  // Backup Strategy page icons (0.25.0)
+  "list-indent": ["list-indent-increase", "indent"], key: ["key-round", "key"], cloud: ["cloud"],
+  eject: ["nk-eject"], "photo-landscape": ["image"], translate: ["languages"], extension: ["puzzle"],
+  gradebook: ["notebook-tabs", "notebook"], "alien-pixel": ["space-invader", "ghost"], music: ["music"],
+  "new-folder": ["folder-plus"], dependency: ["workflow", "git-fork"], shogi: ["pentagon"], leaf: ["leaf"],
+  "vinyl-record": ["disc-3", "disc"], script: ["scroll", "scroll-text"], description: ["file-text"],
+  ghost: ["ghost"], "volume-high": ["volume-2"], token: ["coins"], copy: ["copy"],
+  "person-feminine": ["user-round", "user"], "movie-camera": ["video", "clapperboard"], folder: ["folder"],
+  "video-game": ["gamepad-2", "gamepad"], shell: ["shell"], banana: ["banana"],
+  "video-game-classic": ["joystick", "gamepad"], cd: ["disc"],
+  "triangle-dashed": ["triangle-dashed", "triangle"], git: ["git-branch", "git-fork"],
 };
+// Notion's eject icon has no Lucide twin
+try {
+  obsidian.addIcon("nk-eject", '<g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M50 18 L84 60 L16 60 Z"/><path d="M16 80 L84 80"/></g>');
+} catch (e) {}
+
+const IMAGE_ICON_RE = /\.(png|jpe?g|gif|svg|webp|avif|bmp)$/i;
 const NOTION_ICON_COLORS = {
   gray: "gray", lightgray: "gray", brown: "brown", orange: "orange", yellow: "orange",
   green: "green", blue: "blue", purple: "purple", pink: "pink", red: "red",
 };
+
+// An image file in the vault used as an icon (Notion's custom image icons): "path/to/icon.png" or "[[icon.png]]"
+function renderImageIcon(el, value) {
+  if (!APP) return false;
+  const target = value.replace(/^!?\[\[|\]\]$/g, "").split("|")[0].trim();
+  let file = APP.vault.getAbstractFileByPath(obsidian.normalizePath(target));
+  if (!(file instanceof obsidian.TFile)) file = APP.metadataCache.getFirstLinkpathDest(target, "");
+  if (!(file instanceof obsidian.TFile)) return false;
+  el.empty();
+  el.addClass("nk-img-icon");
+  el.createEl("img", { attr: { src: APP.vault.getResourcePath(file), alt: "", draggable: "false" } });
+  return true;
+}
 
 /** Render an icon value: Notion "icons/name_color", "lucide:name" / "name:color", or an emoji.
  *  Returns false if nothing could be drawn. */
 function renderIconValue(el, value) {
   const v = String(value || "").trim();
   if (!v) return false;
+  if (IMAGE_ICON_RE.test(v.replace(/^!?\[\[|\]\]$/g, "").split("|")[0]) && renderImageIcon(el, v)) return true;
   let name = null, color = null;
   const notion = v.match(/^(?:icons\/)([a-z0-9-]+?)(?:_([a-z]+))?$/i);
   const lucide = v.match(/^(?:lucide:)?([a-z0-9-]+)(?::([a-z]+))?$/i);
@@ -747,6 +778,8 @@ function tableViewOptions() {
     { type: "text", key: "defaultIcon", displayName: "Icon for pages without one", placeholder: "sticky-note" },
     { type: "multitext", key: "groupOrder", displayName: "Group order (others follow)", default: [] },
     { type: "toggle", key: "wrapCells", displayName: "Wrap cell text", default: true },
+    { type: "text", key: "subItemsProperty", displayName: "Sub-items property (nest rows)", placeholder: "Sub-item" },
+    { type: "text", key: "parentProperty", displayName: "Parent property (nest rows)", placeholder: "Parent item" },
   ];
 }
 
@@ -759,6 +792,7 @@ class NotionTableView extends obsidian.BasesView {
     this.rootEl = null;
     this.linked = new Set(); // linked notes shown in cells, redraw when they change
     this.collapsed = null;
+    this.expanded = null; // rows whose sub-items are showing (per device, like Notion)
     this.renderSoon = obsidian.debounce(() => this.render(), 150, true);
   }
 
@@ -915,7 +949,9 @@ class NotionTableView extends obsidian.BasesView {
       }
       if (closed) continue;
       const body = table.createDiv({ cls: "nt-group-body" + (g.grouped ? " is-grouped" : "") });
-      for (const e of g.entries) this.renderRow(body, e, order);
+      const tree = this.nest(g.entries);
+      if (!tree) for (const e of g.entries) this.renderRow(body, e, order);
+      else this.renderTree(body, tree.roots, tree.kids, order, 0, new Set());
     }
     root.scrollTop = scrollTop;
     root.scrollLeft = scrollLeft;
@@ -932,10 +968,118 @@ class NotionTableView extends obsidian.BasesView {
     return "text";
   }
 
-  renderRow(table, e, order) {
+  // ---- sub-items (0.25.0) ----
+  // Like Notion's "Sub-items" table display: a row whose parent is also in the view is drawn
+  // under it, behind a toggle. The parent is read from the parent property (first link), or
+  // from another row's sub-items list. Rows keep the view's sort order at every level.
+  nestProps() {
+    const sub = String(this.cfg("subItemsProperty", "") || "").trim();
+    const par = String(this.cfg("parentProperty", "") || "").trim();
+    return sub || par ? { sub, par } : null;
+  }
+
+  linkedFiles(fm, prop, from) {
+    if (!prop) return [];
+    const fk = this.plugin.schemas.fmKey(fm, prop);
+    const out = [];
+    for (const x of asList(fk ? fm[fk] : undefined)) {
+      if (typeof x !== "string" || !x.trim()) continue;
+      const t = this.app.metadataCache.getFirstLinkpathDest(parseLink(x).linkpath, from.path);
+      if (t) out.push(t.path);
+    }
+    return out;
+  }
+
+  nest(entries) {
+    const props = this.nestProps();
+    if (!props) return null;
+    const byPath = new Map(entries.map((e) => [e.file.path, e]));
+    const parentOf = new Map();
+    for (const e of entries) {
+      const fm = this.fm(e.file);
+      const p = this.linkedFiles(fm, props.par, e.file).find((x) => x !== e.file.path && byPath.has(x));
+      if (p) parentOf.set(e.file.path, p);
+    }
+    for (const e of entries) {
+      const fm = this.fm(e.file);
+      for (const c of this.linkedFiles(fm, props.sub, e.file)) {
+        if (c !== e.file.path && byPath.has(c) && !parentOf.has(c)) parentOf.set(c, e.file.path);
+      }
+    }
+    // a loop (A under B under A) would hide both: put its rows back at the top
+    for (const path of [...parentOf.keys()]) {
+      const seen = new Set([path]);
+      let p = parentOf.get(path);
+      while (p && !seen.has(p)) { seen.add(p); p = parentOf.get(p); }
+      if (p) parentOf.delete(path);
+    }
+    // A filtered view can match a sub-item but not its parent. Like Notion, show the parent
+    // anyway, dimmed, so the sub-item keeps its place (only parents from the same database).
+    const ctx = new Map();
+    const db = this.scope || this.plugin.schemas.scopeOf(this.boardBaseFile());
+    for (const e of entries) {
+      if (parentOf.has(e.file.path)) continue;
+      const p = this.linkedFiles(this.fm(e.file), props.par, e.file).find((x) => x !== e.file.path);
+      if (!p || byPath.has(p)) continue;
+      const f = this.app.vault.getAbstractFileByPath(p);
+      if (!(f instanceof obsidian.TFile) || !sameText(this.plugin.schemas.scopeOf(f) || "", db || "")) continue;
+      if (!ctx.has(p)) ctx.set(p, { file: f, ntContext: true, getValue: () => null });
+      parentOf.set(e.file.path, p);
+    }
+    const kids = new Map();
+    const roots = [];
+    for (const e of entries) {
+      const p = parentOf.get(e.file.path);
+      if (!p) { roots.push(e); continue; }
+      if (ctx.has(p) && !kids.has(p)) roots.push(ctx.get(p)); // in its first sub-item's place
+      if (!kids.has(p)) kids.set(p, []);
+      kids.get(p).push(e);
+    }
+    return { roots, kids };
+  }
+
+  expandKey() {
+    const base = this.boardBaseFile();
+    let name = "";
+    try { name = (this.config && this.config.name) || ""; } catch (e) {}
+    return "nt-expanded:" + (base ? base.path : "") + "::" + name;
+  }
+
+  loadExpanded() {
+    if (this.expanded) return this.expanded;
+    let list = [];
+    try { list = this.app.loadLocalStorage(this.expandKey()) || []; } catch (e) {}
+    this.expanded = new Set(Array.isArray(list) ? list.map(String) : []);
+    return this.expanded;
+  }
+
+  toggleExpanded(path, ctx) {
+    if (ctx) path = "!" + path;
+    const ex = this.loadExpanded();
+    if (ex.has(path)) ex.delete(path);
+    else ex.add(path);
+    try { this.app.saveLocalStorage(this.expandKey(), [...ex]); } catch (e) {}
+    this.render();
+  }
+
+  renderTree(body, list, kids, order, depth, seen) {
+    const ex = this.loadExpanded();
+    for (const e of list) {
+      const path = e.file.path;
+      if (seen.has(path)) continue;
+      seen.add(path);
+      const children = kids.get(path) || [];
+      // context parents start open (a "!" entry remembers that you closed one)
+      const open = children.length > 0 && (e.ntContext ? !ex.has("!" + path) : ex.has(path));
+      this.renderRow(body, e, order, { depth, hasKids: children.length > 0, open, ctx: !!e.ntContext });
+      if (open) this.renderTree(body, children, kids, order, depth + 1, seen);
+    }
+  }
+
+  renderRow(table, e, order, nest) {
     const file = e.file;
     const fm = this.fm(file);
-    const row = table.createDiv({ cls: "nt-row" });
+    const row = table.createDiv({ cls: "nt-row" + (nest && nest.depth ? " is-sub-item" : "") + (nest && nest.ctx ? " is-context" : "") });
     row.oncontextmenu = (ev) => {
       ev.preventDefault();
       const menu = new obsidian.Menu();
@@ -944,13 +1088,22 @@ class NotionTableView extends obsidian.BasesView {
     };
     for (const id of order) {
       const cell = row.createDiv({ cls: "nt-td" });
-      if (this.isTitleColumn(id)) this.renderTitle(cell, file, fm);
+      if (this.isTitleColumn(id)) this.renderTitle(cell, file, fm, nest);
       else this.renderCell(cell, e, file, fm, id);
     }
   }
 
-  renderTitle(cell, file, fm) {
+  renderTitle(cell, file, fm, nest) {
     cell.addClass("nt-title-cell");
+    if (nest) {
+      if (nest.depth) cell.style.paddingLeft = `${8 + nest.depth * 24}px`;
+      const tog = cell.createSpan({ cls: "nt-toggle" + (nest.hasKids ? "" : " is-empty") + (nest.open ? " is-open" : "") });
+      setIconSafe(tog, ["chevron-right"]);
+      if (nest.hasKids) {
+        tog.setAttr("aria-label", nest.open ? "Hide sub-items" : "Show sub-items");
+        tog.onclick = (ev) => { ev.stopPropagation(); this.toggleExpanded(file.path, nest.ctx); };
+      }
+    }
     const icon = cell.createSpan({ cls: "nt-title-icon" });
     const own = asString(fm.icon);
     if (!(own && renderIconValue(icon, own))) {
@@ -984,7 +1137,9 @@ class NotionTableView extends obsidian.BasesView {
     if (schemas.isManaged(k, file)) {
       cell.addClass("nt-select-cell");
       const box = cell.createDiv({ cls: "nt-pills" });
-      for (const v of vals.map(asString).filter(Boolean)) renderOptionPill(box, v, schemas.colorOf(k, v, file) || "default");
+      const p = schemas.find(k, file);
+      const status = !!(p && p.style === "status");
+      for (const v of vals.map(asString).filter(Boolean)) renderOptionPill(box, v, schemas.colorOf(k, v, file) || "default", status ? "nt-status" : "");
       cell.onclick = (ev) => { ev.stopPropagation(); this.plugin.openOptions(file, k, cell); };
       return;
     }
@@ -1002,14 +1157,30 @@ class NotionTableView extends obsidian.BasesView {
     }
     const type = this.propType(k);
     const text = vals.map((v) => this.formatValue(v, type)).filter(Boolean).join(", ");
-    if (text) cell.createSpan({ cls: "nt-text", text });
+    if (text) this.renderText(cell.createSpan({ cls: "nt-text" }), text);
+  }
+
+  // plain text, with web addresses as links (Notion underlines them)
+  renderText(el, text) {
+    const re = /\bhttps?:\/\/[^\s<>"')\]]+/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) el.appendText(text.slice(last, m.index));
+      const a = el.createEl("a", { cls: "nt-url external-link", text: m[0], href: m[0] });
+      a.setAttr("target", "_blank");
+      a.setAttr("rel", "noopener");
+      a.onclick = (ev) => ev.stopPropagation();
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) el.appendText(text.slice(last));
   }
 
   formatValue(v, type) {
     const s = asString(v);
     if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?/.test(s) && (type === "date" || type === "datetime")) {
       const m = obsidian.moment(s);
-      if (m.isValid()) return type === "datetime" ? m.format("MMMM D, YYYY h:mm A") : m.format("MMMM D, YYYY");
+      const hasTime = /[T ]\d{2}:\d{2}/.test(s);
+      if (m.isValid()) return type === "datetime" && hasTime ? m.format("MMMM D, YYYY h:mm A") : m.format("MMMM D, YYYY");
     }
     return s;
   }

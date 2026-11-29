@@ -1110,3 +1110,22 @@ body.nk-comments-on .markdown-source-view.is-live-preview .cm-embed-block.cm-cal
   outline: 2px solid var(--interactive-accent);
   outline-offset: 1px;
 }
+
+/* notion-table: sub-items (0.25.0) */
+.nt-toggle { display: inline-flex; flex: none; width: 20px; height: 20px; align-items: center; justify-content: center; margin-left: -4px; margin-right: -4px; border-radius: 4px; color: var(--text-muted); cursor: pointer; }
+.nt-toggle svg { width: 14px; height: 14px; transition: transform 120ms ease; }
+.nt-toggle.is-open svg { transform: rotate(90deg); }
+.nt-toggle:hover { background: var(--background-modifier-hover); }
+.nt-toggle.is-empty { visibility: hidden; cursor: default; }
+.nt-row:hover .nt-toggle.is-empty { visibility: visible; opacity: 0.35; }
+.nt-root.nt-wrap .nt-text { white-space: pre-line; }
+.nt-url { color: var(--text-normal); text-decoration: underline; text-decoration-color: var(--background-modifier-border); text-underline-offset: 3px; word-break: break-all; }
+.nt-url:hover { text-decoration-color: var(--text-muted); }
+/* Notion status: a colored dot before the name */
+.nk-pill.nt-status { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding-left: 7px; }
+.nk-pill.nt-status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; flex: none; background: rgb(var(--nk-rgb)); }
+/* image files used as page icons (Notion custom icons) */
+.nk-img-icon img { width: 100%; height: 100%; max-width: 18px; max-height: 18px; object-fit: contain; border-radius: 3px; display: block; }
+.nt-link-icon.nk-img-icon img { max-width: 14px; max-height: 14px; }
+/* a parent shown only because a sub-item matched the view's filter */
+.nt-row.is-context > .nt-td { opacity: 0.5; }
