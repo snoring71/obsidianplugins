@@ -29,16 +29,28 @@ it sits in the left drawer and closes itself after you open something.
 
 ## Connecting Apple (iCloud) calendars
 
-Obsidian cannot read Apple's Calendar database on any platform, so each calendar is read from its
-**public link** (an `.ics` feed), which works the same on Windows, Mac, iPhone and iPad:
+Obsidian cannot read Apple's Calendar database on any platform, so calendars are read from iCloud
+over the network. Two ways, both work on Windows, Mac, iPhone and iPad:
 
-1. Share the calendar as a public calendar and copy its link (it starts with `webcal://`).
-   - Mac: Calendar → right-click the calendar → **Sharing Settings…** / **Share Calendar…** → tick
-     **Public Calendar** → copy the link.
-   - iPhone/iPad: Calendar → **Calendars** → ⓘ next to the calendar → turn on **Public Calendar** →
-     **Share Link…** → **Copy**.
-2. In Obsidian: **Settings → Notion-style Kanban → Calendars → Add a calendar**, paste, **Add**.
-   Do this once; Sync copies the link to your other devices.
+**Sign in to iCloud (private, recommended).** Nothing is made public.
+
+1. Make an app-specific password: account.apple.com → **Sign-In and Security** →
+   **App-Specific Passwords** → **+**, name it "Obsidian", copy the `xxxx-xxxx-xxxx-xxxx` password.
+2. In Obsidian: **Settings → Notion-style Kanban → iCloud calendars**, enter your Apple ID and that
+   password, **Connect**. All your calendars that hold events are added with Apple's names and colors
+   (Reminders lists are skipped). New calendars appear the next time you press **Reconnect**.
+3. On each other device, enter only the password and press **Connect** (the Apple ID comes over Sync).
+
+Where things are kept: the Apple ID and the list of calendars are in `data.json` (synced). The
+password is never written to `data.json`: it is saved only on the device, in Obsidian's keychain
+(`app.secretStorage`, Obsidian 1.11.4+; on older versions, the device's local storage). The calendars
+are read with CalDAV (`PROPFIND`/`REPORT` to `caldav.icloud.com`) through `requestUrl`. The password
+can be revoked any time on account.apple.com, and it cannot be used to sign in to your Apple account.
+"Forget the password on this device" (the log-out icon) removes it from a device.
+
+**Or add a public calendar link.** Share the calendar as a public calendar, copy its `webcal://`
+link, and paste it under **Add a public calendar link**. Anyone who has a public link can view that
+calendar. Apple can take a few minutes to publish changes to a public link.
 
 Each calendar row in settings can be renamed, given another color (the reset button goes back to the
 calendar's own Apple color, read from the feed), hidden, or removed. **Upcoming events to show** sets
@@ -46,11 +58,7 @@ how many rows the sidebar shows (0 hides the section).
 
 Notes:
 
-- Anyone who has a public link can view that calendar (not change it). The links are stored in
-  `data.json` (`sidebar.calendars`), which Obsidian Sync copies (encrypted) to your devices. No
-  Apple ID password or app-specific password is used or stored.
-- Feeds are fetched when Obsidian opens and then every 15 minutes. Apple can take a little while to
-  publish changes to a public calendar, so a just-made edit may show up a few minutes late.
+- Calendars are fetched when Obsidian opens and then every 15 minutes (or with the refresh icon).
 - The next 60 days of events are cached per device in local storage (`nk-sidebar-calendar`), so the
   section shows instantly and works offline.
 - Repeating events (daily, weekly, monthly such as "last Friday", yearly), moved or deleted single
@@ -96,7 +104,8 @@ View icons are the ones set on the view tab bar. Everything else is in `data.jso
 | `closedSections` | collapsed section headers |
 | `recentCount` | how many Recents to show (unset = 5) |
 | `eventCount` | how many Upcoming events to show (unset = 5, 0 hides) |
-| `calendars` | calendars as `{ url, name?, color?, off? }`: the public link, plus your own name, color and hidden flag |
+| `calendars` | calendars as `{ kind?, url, appleName?, appleColor?, name?, color?, off? }`: `kind: "icloud"` for signed-in calendars (url = the CalDAV calendar), otherwise a public link; plus your own name, color and hidden flag |
+| `icloud` | `{ appleId }` for the iCloud sign-in (the password is not here, see above) |
 | `seeded` | first-run flag for the Notion seed. (`placed` is no longer used: whether the panel was already put in the left sidebar is remembered per device, because each device has its own layout.) |
 
 On first run the Private order and icons are copied from Notion's sidebar (RM Tasks, Notes Database,

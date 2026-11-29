@@ -7662,22 +7662,65 @@ class CommentSettingTab extends obsidian.PluginSettingTab {
         });
       });
 
-    const how = new DocumentFragment();
-    how.appendText("Paste a calendar's public link (it starts with webcal://). To get it: on a Mac, open Calendar, right-click the calendar, choose Sharing Settings… (or Share Calendar…), tick Public Calendar and copy the link. On an iPhone or iPad, open Calendar → Calendars → ⓘ next to the calendar → turn on Public Calendar → Share Link → Copy. Add one link per calendar.");
-    how.createEl("br");
-    how.appendText("Anyone who has a public link can view that calendar. The links are saved in this plugin's data.json, which Obsidian Sync copies to your other devices.");
-    new obsidian.Setting(containerEl).setName("Calendars").setDesc(how);
+    // iCloud sign-in: private, nothing made public
+    const icloud = new DocumentFragment();
+    icloud.appendText("Show your iCloud calendars without making them public. Sign in with your Apple ID and an app-specific password (make one at account.apple.com → Sign-In and Security → App-Specific Passwords; it only works for calendars, contacts and mail, not for signing in to your Apple account). ");
+    icloud.createEl("br");
+    icloud.appendText("Your Apple ID is saved in data.json, which Sync copies to your devices. The password is never put in data.json: it is saved only on this device, in Obsidian's keychain, so enter it once on each device.");
+    new obsidian.Setting(containerEl).setName("iCloud calendars").setDesc(icloud);
+    let idDraft = feeds.appleId();
+    let pwDraft = "";
+    const hasPw = !!feeds.password();
+    new obsidian.Setting(containerEl).setName("Apple ID").addText((t) => {
+      t.inputEl.autocapitalize = "off";
+      t.inputEl.spellcheck = false;
+      t.setPlaceholder("name@icloud.com").setValue(idDraft).onChange((v) => { idDraft = v.trim(); });
+    });
+    const pwSetting = new obsidian.Setting(containerEl)
+      .setName("App-specific password")
+      .setDesc(hasPw ? "Saved on this device." : "Not saved on this device yet.")
+      .addText((t) => {
+        t.inputEl.type = "password";
+        t.inputEl.autocomplete = "off";
+        t.setPlaceholder(hasPw ? "•••• (saved)" : "xxxx-xxxx-xxxx-xxxx").onChange((v) => { pwDraft = v.trim(); });
+      });
+    if (hasPw) {
+      pwSetting.addExtraButton((b) => b.setIcon("log-out").setTooltip("Forget the password on this device").onClick(() => {
+        feeds.setPassword("");
+        nav.refreshViews();
+        this.display();
+      }));
+    }
+    pwSetting.addButton((b) => b.setButtonText(feeds.appleId() && hasPw ? "Reconnect" : "Connect").setCta().onClick(async () => {
+      const id = idDraft || feeds.appleId();
+      const pw = (pwDraft || feeds.password()).replace(/\s+/g, "");
+      if (!id || !pw) return new obsidian.Notice("Enter your Apple ID and an app-specific password.");
+      b.setDisabled(true).setButtonText("Connecting…");
+      try {
+        const n = await feeds.connect(id, pw);
+        feeds.setPassword(pw);
+        if (conf.closedSections) conf.closedSections = conf.closedSections.filter((s) => s !== "events");
+        await this.plugin.saveData(this.plugin.settings);
+        await feeds.refresh(true);
+        new obsidian.Notice(`Connected to iCloud: ${n} calendar${n === 1 ? "" : "s"}.`);
+      } catch (e) {
+        new obsidian.Notice(`Could not connect to iCloud: ${(e && e.message) || e}`, 10000);
+      }
+      nav.refreshViews();
+      this.display();
+    }));
 
     const cals = feeds.calendars();
     cals.forEach((cal) => {
       const e = feeds.entry(cal);
+      const isIcloud = cal.kind === "icloud";
       let host = "";
-      try { host = new URL(calHttpUrl(cal.url)).host; } catch (err) { host = "link"; }
+      try { host = isIcloud ? "iCloud" : new URL(calHttpUrl(cal.url)).host; } catch (err) { host = "link"; }
       const desc = e && e.error ? `⚠ ${e.error}` : e ? `${host} · ${(e.events || []).length} events in the next ${CAL_HORIZON_DAYS} days` : `${host} · not loaded yet`;
-      new obsidian.Setting(containerEl)
+      const s = new obsidian.Setting(containerEl)
         .setName(feeds.name(cal))
         .setDesc(desc)
-        .addText((t) => t.setPlaceholder((e && e.name) || "Name").setValue(cal.name || "").onChange(async (v) => {
+        .addText((t) => t.setPlaceholder(cal.appleName || (e && e.name) || "Name").setValue(cal.name || "").onChange(async (v) => {
           cal.name = v.trim();
           if (!cal.name) delete cal.name;
           await save();
@@ -7695,18 +7738,24 @@ class CommentSettingTab extends obsidian.PluginSettingTab {
           delete cal.color;
           await save();
           this.display();
-        }))
-        .addExtraButton((b) => b.setIcon("trash").setTooltip("Remove calendar").onClick(async () => {
+        }));
+      // iCloud calendars come back on the next Connect, so they are hidden with the toggle instead
+      if (!isIcloud) {
+        s.addExtraButton((b) => b.setIcon("trash").setTooltip("Remove calendar").onClick(async () => {
           conf.calendars = conf.calendars.filter((x) => x !== cal);
           await save();
           feeds.saveCache();
           this.display();
         }));
+      }
     });
 
+    const how = new DocumentFragment();
+    how.appendText("Or add a calendar by its public link (webcal://…). Anyone who has a public link can view that calendar. On a Mac: Calendar → right-click the calendar → Sharing Settings… → Public Calendar. On an iPhone or iPad: Calendar → Calendars → ⓘ → Public Calendar → Share Link.");
     let pending = "";
     new obsidian.Setting(containerEl)
-      .setName(cals.length ? "Add another calendar" : "Add a calendar")
+      .setName("Add a public calendar link")
+      .setDesc(how)
       .addText((t) => {
         t.inputEl.addClass("nk-cal-url-input");
         t.setPlaceholder("webcal://p…-caldav.icloud.com/published/2/…").onChange((v) => { pending = v.trim(); });
@@ -8710,6 +8759,16 @@ function calExpand(cal, from, to) {
   return out;
 }
 
+// an expanded event, in the short form kept in the local cache
+function calCompact(e) {
+  const o = { t: e.title, s: e.start, e: e.end };
+  if (e.allDay) o.a = 1;
+  if (e.location) o.l = e.location.slice(0, 300);
+  if (e.notes) o.n = e.notes.slice(0, 1500);
+  if (e.link) o.u = e.link.slice(0, 500);
+  return o;
+}
+
 function calHttpUrl(url) { return String(url || "").trim().replace(/^webcals?:\/\//i, "https://"); }
 function calDayStart(t) { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
 function calTime(t) { return new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
@@ -8726,6 +8785,94 @@ function calRange(ev) {
   if (ev.end <= ev.start) return `${date(ev.start, true)} · ${calTime(ev.start)}`;
   if (sameDay) return `${date(ev.start, true)} · ${calTime(ev.start)} – ${calTime(ev.end)}`;
   return `${date(ev.start)} ${calTime(ev.start)} – ${date(ev.end)} ${calTime(ev.end)}`;
+}
+
+// ----- private iCloud calendars over CalDAV (Apple ID + app-specific password) -----
+// No calendar has to be made public. The Apple ID (an email) is in data.json so every device knows
+// the account; the app-specific password is never written to data.json: it goes in Obsidian's
+// keychain on each device (app.secretStorage, Obsidian 1.11.4+), or this device's local storage on
+// older versions, so it is not synced and has to be entered once per device.
+const CAL_SECRET = "nk-icloud-app-password";
+const CAL_ICLOUD = "https://caldav.icloud.com/";
+const DAV = "DAV:";
+const CALDAV_NS = "urn:ietf:params:xml:ns:caldav";
+const APPLE_NS = "http://apple.com/ns/ical/";
+
+function calBasic(user, pass) {
+  const s = `${user}:${pass}`;
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return "Basic " + btoa(bin);
+}
+
+function calUtcStamp(t) { return new Date(t).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, ""); }
+
+function davText(el, ns, name) {
+  const x = el.getElementsByTagNameNS(ns, name)[0];
+  return x ? (x.textContent || "").trim() : "";
+}
+
+// one PROPFIND/REPORT → the <response> elements with their href and the props of the 200 propstat
+async function davRequest(method, url, auth, depth, body) {
+  const res = await obsidian.requestUrl({
+    url, method, body, throw: false,
+    contentType: "application/xml; charset=utf-8",
+    headers: { Authorization: auth, Depth: String(depth) },
+  });
+  if (res.status === 401 || res.status === 403) throw new Error("Apple did not accept the Apple ID and app-specific password. Check both, or make a new app-specific password.");
+  if (res.status >= 400) throw new Error(`iCloud answered ${res.status} to ${method}.`);
+  const doc = new DOMParser().parseFromString(res.text || "", "application/xml");
+  const out = [];
+  for (const r of Array.from(doc.getElementsByTagNameNS(DAV, "response"))) {
+    const hrefEl = r.getElementsByTagNameNS(DAV, "href")[0];
+    if (!hrefEl) continue;
+    const ok = Array.from(r.getElementsByTagNameNS(DAV, "propstat")).filter((ps) => /\s200\s/.test(davText(ps, DAV, "status") + " ") || !davText(ps, DAV, "status"));
+    const prop = ok.length ? ok[0].getElementsByTagNameNS(DAV, "prop")[0] : r;
+    out.push({ href: new URL(hrefEl.textContent.trim(), url).toString(), prop: prop || r });
+  }
+  return out;
+}
+
+// the account's calendars that hold events: [{ url, name, color }]
+async function icloudCalendars(appleId, password) {
+  const auth = calBasic(appleId, password);
+  const p1 = await davRequest("PROPFIND", CAL_ICLOUD, auth, 0,
+    `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:current-user-principal/></d:prop></d:propfind>`);
+  const pEl = p1.length && p1[0].prop.getElementsByTagNameNS(DAV, "current-user-principal")[0];
+  const principalHref = pEl && davText(pEl, DAV, "href");
+  if (!principalHref) throw new Error("iCloud did not return your account. Check the Apple ID.");
+  const principal = new URL(principalHref, CAL_ICLOUD).toString();
+  const p2 = await davRequest("PROPFIND", principal, auth, 0,
+    `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-home-set/></d:prop></d:propfind>`);
+  const hEl = p2.length && p2[0].prop.getElementsByTagNameNS(CALDAV_NS, "calendar-home-set")[0];
+  const homeHref = hEl && davText(hEl, DAV, "href");
+  if (!homeHref) throw new Error("iCloud did not return your calendars.");
+  const home = new URL(homeHref, principal).toString();
+  const p3 = await davRequest("PROPFIND", home, auth, 1,
+    `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><d:resourcetype/><a:calendar-color/><a:calendar-order/><c:supported-calendar-component-set/></d:prop></d:propfind>`);
+  const cals = [];
+  for (const r of p3) {
+    const rt = r.prop.getElementsByTagNameNS(DAV, "resourcetype")[0];
+    if (!rt || !rt.getElementsByTagNameNS(CALDAV_NS, "calendar").length) continue;
+    const comps = Array.from(r.prop.getElementsByTagNameNS(CALDAV_NS, "comp")).map((c) => (c.getAttribute("name") || "").toUpperCase());
+    if (comps.length && !comps.includes("VEVENT")) continue; // Reminders lists
+    cals.push({ url: r.href, name: davText(r.prop, DAV, "displayname") || "Calendar", color: calColor(davText(r.prop, APPLE_NS, "calendar-color")), order: Number(davText(r.prop, APPLE_NS, "calendar-order")) || 0 });
+  }
+  cals.sort((a, b) => a.order - b.order);
+  return cals;
+}
+
+// the events of one CalDAV calendar overlapping [from, to), already expanded
+async function caldavEvents(url, appleId, password, from, to) {
+  const body = `<?xml version="1.0" encoding="utf-8"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="${calUtcStamp(from)}" end="${calUtcStamp(to)}"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
+  const rows = await davRequest("REPORT", url, calBasic(appleId, password), 1, body);
+  const merged = { events: [] };
+  for (const r of rows) {
+    const data = davText(r.prop, CALDAV_NS, "calendar-data");
+    if (data) merged.events.push(...parseIcs(data).events);
+  }
+  return calExpand(merged, from, to);
 }
 
 class CalendarFeeds {
@@ -8784,14 +8931,58 @@ class CalendarFeeds {
   entry(cal) { return this.loadCache()[calHttpUrl(cal.url)] || null; }
 
   // what a calendar is called and its color: your own choice in settings, else the feed's
-  name(cal) { const e = this.entry(cal); return (cal.name || "").trim() || (e && e.name) || "Calendar"; }
+  name(cal) { const e = this.entry(cal); return (cal.name || "").trim() || cal.appleName || (e && e.name) || "Calendar"; }
   color(cal) {
     const e = this.entry(cal);
     const i = Math.max(0, this.calendars().indexOf(cal));
-    return calColor(cal.color) || (e && e.color) || CAL_COLORS[i % CAL_COLORS.length];
+    return calColor(cal.color) || calColor(cal.appleColor) || (e && e.color) || CAL_COLORS[i % CAL_COLORS.length];
+  }
+
+  // ----- iCloud account -----
+  appleId() { const a = this.nav.conf().icloud; return (a && a.appleId) || ""; }
+
+  password() {
+    const a = this.app;
+    try { if (a.secretStorage && typeof a.secretStorage.getSecret === "function") return a.secretStorage.getSecret(CAL_SECRET) || ""; } catch (e) {}
+    try { return (typeof a.loadLocalStorage === "function" ? a.loadLocalStorage(CAL_SECRET) : "") || ""; } catch (e) { return ""; }
+  }
+
+  setPassword(v) {
+    const a = this.app;
+    v = String(v || "").replace(/\s+/g, "");
+    try {
+      if (a.secretStorage && typeof a.secretStorage.setSecret === "function") { a.secretStorage.setSecret(CAL_SECRET, v); return "keychain"; }
+    } catch (e) {}
+    try { a.saveLocalStorage(CAL_SECRET, v || null); } catch (e) {}
+    return "local";
+  }
+
+  // an iCloud calendar on a device that has no password yet
+  needsPassword() {
+    return this.calendars().some((c) => c.kind === "icloud" && !c.off) && !!this.appleId() && !this.password();
+  }
+
+  // ask iCloud for the account's calendars and add or update them in the list (new ones are shown)
+  async connect(appleId, password) {
+    const found = await icloudCalendars(appleId, password);
+    const c = this.nav.conf();
+    if (!Array.isArray(c.calendars)) c.calendars = [];
+    const seen = new Set();
+    for (const f of found) {
+      seen.add(f.url);
+      let cal = c.calendars.find((x) => x.kind === "icloud" && x.url === f.url);
+      if (!cal) { cal = { kind: "icloud", url: f.url }; c.calendars.push(cal); }
+      cal.appleName = f.name;
+      if (f.color) cal.appleColor = f.color;
+    }
+    c.calendars = c.calendars.filter((x) => x.kind !== "icloud" || seen.has(x.url));
+    c.icloud = { appleId };
+    await this.plugin.saveData(this.plugin.settings);
+    return found.length;
   }
 
   stale(cal) {
+    if (cal.kind === "icloud" && !this.password()) return false;
     const e = this.entry(cal);
     return !e || !e.fetched || Date.now() - e.fetched > CAL_REFRESH_MS || Date.now() + (CAL_HORIZON_DAYS - 7) * CAL_DAY > (e.to || 0);
   }
@@ -8817,6 +9008,15 @@ class CalendarFeeds {
     const old = cache[url];
     const now = Date.now();
     try {
+      if (cal.kind === "icloud") {
+        const pw = this.password();
+        if (!pw || !this.appleId()) throw new Error("Enter your app-specific password on this device (Settings → Notion-style Kanban → iCloud).");
+        const from = calDayStart(now) - CAL_DAY;
+        const to = now + CAL_HORIZON_DAYS * CAL_DAY;
+        const events = (await caldavEvents(url, this.appleId(), pw, from, to)).map(calCompact);
+        cache[url] = { fetched: now, to, events };
+        return;
+      }
       const res = await obsidian.requestUrl({ url, method: "GET", throw: false, headers: { Accept: "text/calendar, */*" } });
       if (res.status >= 400) throw new Error(res.status === 404 ? "The link was not found (404). Is the calendar still shared as a public calendar?" : `The calendar server answered ${res.status}.`);
       const text = res.text || "";
@@ -8824,14 +9024,7 @@ class CalendarFeeds {
       const parsed = parseIcs(text);
       const from = calDayStart(now) - CAL_DAY;
       const to = now + CAL_HORIZON_DAYS * CAL_DAY;
-      const events = calExpand(parsed, from, to).map((e) => {
-        const o = { t: e.title, s: e.start, e: e.end };
-        if (e.allDay) o.a = 1;
-        if (e.location) o.l = e.location.slice(0, 300);
-        if (e.notes) o.n = e.notes.slice(0, 1500);
-        if (e.link) o.u = e.link.slice(0, 500);
-        return o;
-      });
+      const events = calExpand(parsed, from, to).map(calCompact);
       cache[url] = { fetched: now, to, name: parsed.name, color: parsed.color, events };
     } catch (e) {
       // keep the last good events; try again at the next refresh
@@ -8862,8 +9055,9 @@ class CalendarFeeds {
 
   // "none" (no calendars), "loading" (first fetch), "error" (nothing could be read), "ok"
   state() {
-    const cals = this.calendars().filter((c) => !c.off);
-    if (!cals.length) return "none";
+    const pw = !!this.password();
+    const cals = this.calendars().filter((c) => !c.off && (c.kind !== "icloud" || pw));
+    if (!cals.length) return this.needsPassword() ? "password" : "none";
     const entries = cals.map((c) => this.entry(c));
     if (entries.some((e) => e && !e.error)) return "ok";
     if (entries.every((e) => e && e.error)) return "error";
@@ -9054,6 +9248,13 @@ class SidebarView extends obsidian.ItemView {
     const feeds = this.nav.cal;
     list.empty();
     const state = feeds.state();
+    if (feeds.needsPassword()) {
+      const r = list.createDiv({ cls: "nk-sb-row nk-sb-event-more" });
+      setIconSafe(r.createSpan({ cls: "nk-sb-icon" }), ["key-round", "key", "lock"]);
+      r.createSpan({ cls: "nk-sb-name", text: "Sign in to iCloud on this device" });
+      r.onclick = () => feeds.openSettings();
+      if (state === "password") return;
+    }
     if (state === "none") {
       const r = list.createDiv({ cls: "nk-sb-row nk-sb-event-more" });
       setIconSafe(r.createSpan({ cls: "nk-sb-icon" }), ["calendar-plus", "calendar", "plus"]);
