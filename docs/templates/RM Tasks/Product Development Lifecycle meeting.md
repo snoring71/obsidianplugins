@@ -25,21 +25,21 @@ title: "Product Development Lifecycle meeting -"
 
 - [ ] Fill in title with the correct month for this page
 - [ ] Create subpages for this month
-	```notion-button
-	label: Create product development lifecycle meeting sub-tasks
-	icon: calendar-plus
-	confirm: Are you sure you want to create sub-tasks?
-	confirmText: 'Yes'
-	steps:
-	  - action: add-subtask
-	    name: Meeting preparation tasks
-	    template: Templates/RM Tasks/PDLC meeting - prep.md
-	    open: none
-	  - action: add-subtask
-	    name: Meeting follow-up tasks
-	    template: Templates/RM Tasks/PDLC post-meeting follow-up.md
-	    open: none
-	```
+```notion-button
+label: Create product development lifecycle meeting sub-tasks
+icon: calendar-plus
+confirm: Are you sure you want to create sub-tasks?
+confirmText: 'Yes'
+steps:
+  - action: add-subtask
+    name: Meeting preparation tasks
+    template: Templates/RM Tasks/PDLC meeting - prep.md
+    open: none
+  - action: add-subtask
+    name: Meeting follow-up tasks
+    template: Templates/RM Tasks/PDLC post-meeting follow-up.md
+    open: none
+```
 - [ ] Continue on to discrete prep item
 
 ---

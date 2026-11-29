@@ -28,26 +28,26 @@ title: "Eyecon Quarterly Update"
 - [ ] Consider posting news of the update in the “Production process for Eyecon post OPV update” Teams chat. This will prompt Michael Wheatley and Tony Reed to update their test Eyecons. I can then wait to send word out to the wider group that we have a valid update file
 - [ ] Send email to the Eyecon Update DL (eyeconupdates@scriptpro.com) informing members that a new Eyecon file has been placed in Track. Include the current Medispan Expiration Date and the Data Removal Date (email template available: “Eyecon quarterly update”) Ex: [[Eyecon new files notification email example]] 
 - [ ] After receiving above email, Electric Mayhem completes creation of work items, new MSI, new Octopus release, new DVD versions, testing of Octopus and DVD deployment
-	```notion-button
-	label: Add "Waiting on dev work" tag
-	icon: tag
-	steps:
-	  - action: edit-properties
-	    changes:
-	      - property: Tag
-	        mode: add
-	        value: Waiting on dev work
-	```
-	```notion-button
-	label: Remove "Waiting on dev work" tag
-	icon: x
-	steps:
-	  - action: edit-properties
-	    changes:
-	      - property: Tag
-	        mode: remove
-	        value: Waiting on dev work
-	```
+```notion-button
+label: Add "Waiting on dev work" tag
+icon: tag
+steps:
+  - action: edit-properties
+    changes:
+      - property: Tag
+        mode: add
+        value: Waiting on dev work
+```
+```notion-button
+label: Remove "Waiting on dev work" tag
+icon: x
+steps:
+  - action: edit-properties
+    changes:
+      - property: Tag
+        mode: remove
+        value: Waiting on dev work
+```
 - [ ] Release Management creates the following tasks attached to the item on the Release Management board:
 	- [ ] Upgrade .local systems, Enter CCB, Deploy to Octo1x and 2x, Update BCM, Update Spalitto’s, Call Spalitto’s to confirm update applies successfully, Create SPR, Update SPR and email FOSI to transition SPR to FOSI
 - [ ] Release Management approves the new release of EyeconUpdate.Delivery for .local (**Note: this is a “classic” release, not a delivery pipeline**)
@@ -59,47 +59,47 @@ title: "Eyecon Quarterly Update"
 		- FO-BEEF-WS2V / FO-BEEF2-DPS1 (WMS 1.0) (no Bomgar on client)
 - [ ] Immediately after the deployment finishes, check the EyeconUpdate.Sender.Host-Log.txt file and confirm that it is sending the correct file - it will look like this: “SendFile: filename = C:\SPCentral\EyeconUpdate\dat\2025_04_01_x64_**FULL**_1_1_18_0.Update.**Eyecon3**”
 - [ ] Functional testing is performed by Michael Bolton. Once testing has passed, an email is sent to the Eyecon Update DL
-	```notion-button
-	label: Add "Waiting on testing" tag
-	icon: tag
-	steps:
-	  - action: edit-properties
-	    changes:
-	      - property: Tag
-	        mode: add
-	        value: Waiting on testing
-	```
-	```notion-button
-	label: Remove "Waiting on testing" tag
-	icon: x
-	steps:
-	  - action: edit-properties
-	    changes:
-	      - property: Tag
-	        mode: remove
-	        value: Waiting on testing
-	```
+```notion-button
+label: Add "Waiting on testing" tag
+icon: tag
+steps:
+  - action: edit-properties
+    changes:
+      - property: Tag
+        mode: add
+        value: Waiting on testing
+```
+```notion-button
+label: Remove "Waiting on testing" tag
+icon: x
+steps:
+  - action: edit-properties
+    changes:
+      - property: Tag
+        mode: remove
+        value: Waiting on testing
+```
 - [ ] Release Management creates CCB entry before weekly Thursday 1PM meeting ([example CCB 1493 / 1453](https://scriptpro.sharepoint.com/sites/ia/Lists/CCB%20Topic/AllItems.aspx?OR=Teams-HL&CT=1713383274806&clickparams=eyJBcHBOYW1lIjoiVGVhbXMtRGVza3RvcCIsIkFwcFZlcnNpb24iOiI0OS8yNDAzMTQxNDcxOCIsIkhhc0ZlZGVyYXRlZFVzZXIiOmZhbHNlfQ%3D%3D))
-	```notion-button
-	label: Add "Waiting for CCB meeting" tag
-	icon: tag
-	steps:
-	  - action: edit-properties
-	    changes:
-	      - property: Tag
-	        mode: add
-	        value: Waiting for CCB meeting
-	```
-	```notion-button
-	label: Remove "Waiting for CCB meeting" tag
-	icon: x
-	steps:
-	  - action: edit-properties
-	    changes:
-	      - property: Tag
-	        mode: remove
-	        value: Waiting for CCB meeting
-	```
+```notion-button
+label: Add "Waiting for CCB meeting" tag
+icon: tag
+steps:
+  - action: edit-properties
+    changes:
+      - property: Tag
+        mode: add
+        value: Waiting for CCB meeting
+```
+```notion-button
+label: Remove "Waiting for CCB meeting" tag
+icon: x
+steps:
+  - action: edit-properties
+    changes:
+      - property: Tag
+        mode: remove
+        value: Waiting for CCB meeting
+```
 - [ ] Once CCB is approved, push release to .COM and .MIL
 - [ ] Create SPR (example 6922/7149)
 	- [ ] The SPR’s Detail section should include the following dates:

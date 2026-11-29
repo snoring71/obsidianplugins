@@ -29,7 +29,7 @@ icon: list-checks
 steps:
   - action: insert
     position: top
-    text: "- [ ] Test in .local\n- [ ] Enter CCB\n\t```notion-button\n\tlabel: Add \"Waiting for CCB meeting\" tag\n\ticon: tag\n\tsteps:\n\t  - action: edit-properties\n\t    changes:\n\t      - property: Tag\n\t        mode: add\n\t        value: Waiting for CCB meeting\n\t```\n- [ ] Confirm that CCB is approved\n\t```notion-button\n\tlabel: Remove \"Waiting for CCB meeting\" tag\n\ticon: x\n\tsteps:\n\t  - action: edit-properties\n\t    changes:\n\t      - property: Tag\n\t        mode: remove\n\t        value: Waiting for CCB meeting\n\t```\n- [ ] Deploy to 1x/2x\n- [ ] Update BCM\n- [ ] Close item on RM board\n\t```notion-button\n\tlabel: Set Status to Done\n\ticon: check\n\tsteps:\n\t  - action: edit-properties\n\t    changes:\n\t      - property: Status\n\t        mode: set\n\t        value: Done\n\t```"
+    text: "- [ ] Test in .local\n- [ ] Enter CCB\n```notion-button\nlabel: Add \"Waiting for CCB meeting\" tag\nicon: tag\nsteps:\n  - action: edit-properties\n    changes:\n      - property: Tag\n        mode: add\n        value: Waiting for CCB meeting\n```\n- [ ] Confirm that CCB is approved\n```notion-button\nlabel: Remove \"Waiting for CCB meeting\" tag\nicon: x\nsteps:\n  - action: edit-properties\n    changes:\n      - property: Tag\n        mode: remove\n        value: Waiting for CCB meeting\n```\n- [ ] Deploy to 1x/2x\n- [ ] Update BCM\n- [ ] Close item on RM board\n```notion-button\nlabel: Set Status to Done\nicon: check\nsteps:\n  - action: edit-properties\n    changes:\n      - property: Status\n        mode: set\n        value: Done\n```"
 ```
 ```notion-button
 label: Add subtask

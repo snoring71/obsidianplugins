@@ -43,27 +43,27 @@ title: "Azul Zulu JRE New Version testing"
 	(Originally from *U:\FIELD_OPERATIONS\PRODUCT_DEVELOPMENT\Testing\Mirth Test)*
 	Note: The required files should already be on the server in SPCentral\Custom. The Mirth Manager program that lives in the toolbar does not need to be running for this. Only the Mirth service must be running (”Mirth Connect Service”)
 - [ ] Confirm that Josh has entered CCB before Thursday 1PM
-	```notion-button
-	label: Add "Waiting for CCB meeting" tag
-	icon: tag
-	steps:
-	  - action: edit-properties
-	    changes:
-	      - property: Tag
-	        mode: add
-	        value: Waiting for CCB meeting
-	```
+```notion-button
+label: Add "Waiting for CCB meeting" tag
+icon: tag
+steps:
+  - action: edit-properties
+    changes:
+      - property: Tag
+        mode: add
+        value: Waiting for CCB meeting
+```
 - [ ] Confirm that CCB is approved during meeting on Thursday at 1PM
-	```notion-button
-	label: Remove "Waiting for CCB meeting" tag
-	icon: x
-	steps:
-	  - action: edit-properties
-	    changes:
-	      - property: Tag
-	        mode: remove
-	        value: Waiting for CCB meeting
-	```
+```notion-button
+label: Remove "Waiting for CCB meeting" tag
+icon: x
+steps:
+  - action: edit-properties
+    changes:
+      - property: Tag
+        mode: remove
+        value: Waiting for CCB meeting
+```
 - [ ] Approve the pipeline for Production
 - [ ] Approve the pipeline for Secure
 - [ ] Confirm that the release’s name is correct in Octopus .COM
