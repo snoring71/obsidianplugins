@@ -856,10 +856,25 @@ body.nk-comments-on .markdown-source-view.is-live-preview .cm-embed-block.cm-cal
 .nk-sb-section-add { display: inline-flex; opacity: 0; color: var(--text-muted); }
 .nk-sb-section-add svg { width: 16px; height: 16px; }
 .nk-sb-section-head:hover .nk-sb-section-add { opacity: 1; }
-.nk-sb-row { padding-left: calc(6px + var(--nk-depth, 0) * 14px); }
+/* Like Notion's sidebar: no chevron column, and each level is indented by a little under an icon's
+   width. On desktop an expandable row shows its chevron in the icon's place while hovered.
+   Phones and tablets have no hover, so there the chevron keeps its own (narrower) column. */
+.nk-sb { --nk-indent: 12px; }
+.nk-sb-row { position: relative; padding-left: calc(6px + var(--nk-depth, 0) * var(--nk-indent)); }
 .nk-sb-row.is-active { background: var(--background-modifier-active-hover, var(--background-modifier-hover)); font-weight: 500; }
-.nk-sb-chevron { width: 16px; height: 20px; color: var(--text-faint); border-radius: 4px; }
-.nk-sb-chevron svg { width: 14px; height: 14px; }
+.nk-sb-chevron { width: 22px; height: 22px; color: var(--text-muted); border-radius: 4px; }
+.nk-sb-chevron svg { width: 16px; height: 16px; }
+body:not(.is-mobile) .nk-sb-chevron {
+  position: absolute;
+  left: calc(6px + var(--nk-depth, 0) * var(--nk-indent));
+  top: 50%;
+  transform: translateY(-50%);
+  display: none;
+}
+body:not(.is-mobile) .nk-sb-row.is-expandable:hover .nk-sb-chevron { display: inline-flex; }
+body:not(.is-mobile) .nk-sb-row.is-expandable:hover .nk-sb-icon { visibility: hidden; }
+.is-mobile .nk-sb-chevron { width: 16px; color: var(--text-faint); }
+.is-mobile .nk-sb-chevron svg { width: 14px; height: 14px; }
 .nk-sb-chevron:not(.is-leaf):hover { background: var(--background-modifier-hover); color: var(--text-normal); }
 .nk-sb-icon { width: 22px; height: 22px; color: var(--text-muted); }
 .nk-sb-icon.nk-emoji { font-size: 16px; line-height: 1; }
@@ -871,7 +886,7 @@ body.nk-comments-on .markdown-source-view.is-live-preview .cm-embed-block.cm-cal
 .nk-sb-tool svg { width: 15px; height: 15px; }
 .nk-sb-tool:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
 .nk-sb-empty {
-  padding: 3px 6px 3px calc(28px + var(--nk-depth, 0) * 14px);
+  padding: 3px 6px 3px calc(34px + var(--nk-depth, 0) * var(--nk-indent));
   font-size: 13px;
   color: var(--text-faint);
 }
@@ -881,6 +896,7 @@ body.nk-comments-on .markdown-source-view.is-live-preview .cm-embed-block.cm-cal
 .is-mobile .nk-sb-tools { opacity: 1; }
 .is-mobile .nk-sb-row,
 .is-mobile .nk-sb-action { min-height: 36px; }
+.is-mobile .nk-sb-empty { padding-left: calc(56px + var(--nk-depth, 0) * var(--nk-indent)); }
 /* ---------- @ menu, date chips, date editor, inbox ---------- */
 .nk-at-item { flex-direction: column; align-items: stretch; }
 .nk-at-header { font-size: var(--font-ui-smaller); font-weight: 600; color: var(--text-muted); margin: 2px 0 6px; pointer-events: none; }
