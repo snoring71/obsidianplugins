@@ -1111,7 +1111,7 @@ body.nk-comments-on .markdown-source-view.is-live-preview .cm-embed-block.cm-cal
   outline-offset: 1px;
 }
 
-/* notion-table: sub-items (0.24.0) */
+/* notion-table: sub-items (0.25.0) */
 .nt-toggle { display: inline-flex; flex: none; width: 20px; height: 20px; align-items: center; justify-content: center; margin-left: -4px; margin-right: -4px; border-radius: 4px; color: var(--text-muted); cursor: pointer; }
 .nt-toggle svg { width: 14px; height: 14px; transition: transform 120ms ease; }
 .nt-toggle.is-open svg { transform: rotate(90deg); }

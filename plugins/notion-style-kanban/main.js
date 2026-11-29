@@ -149,7 +149,7 @@ const NOTION_ICON_MAP = {
   stop: ["octagon"], play: ["play"], "arrow-right": ["arrow-right"], "question-mark": ["circle-help", "help-circle"],
   database: ["database"], categories: ["shapes", "layout-grid"], clipping: ["clipboard"], checklist: ["list-checks"],
   archive: ["archive"], "clipboard": ["clipboard"],
-  // Backup Strategy page icons (0.24.0)
+  // Backup Strategy page icons (0.25.0)
   "list-indent": ["list-indent-increase", "indent"], key: ["key-round", "key"], cloud: ["cloud"],
   eject: ["nk-eject"], "photo-landscape": ["image"], translate: ["languages"], extension: ["puzzle"],
   gradebook: ["notebook-tabs", "notebook"], "alien-pixel": ["space-invader", "ghost"], music: ["music"],
@@ -967,7 +967,7 @@ class NotionTableView extends obsidian.BasesView {
     return "text";
   }
 
-  // ---- sub-items (0.24.0) ----
+  // ---- sub-items (0.25.0) ----
   // Like Notion's "Sub-items" table display: a row whose parent is also in the view is drawn
   // under it, behind a toggle. The parent is read from the parent property (first link), or
   // from another row's sub-items list. Rows keep the view's sort order at every level.
