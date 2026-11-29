@@ -20,7 +20,8 @@ it sits in the left drawer and closes itself after you open something.
   Each device keeps its own recents in Obsidian's local storage (`nk-sidebar-recent`), not in
   `data.json`, so they never cause Sync conflicts. On a device's first run the list starts from
   Obsidian's own recent files.
-- **Upcoming events**: the next few events from your calendars (default 5), grouped under a small
+- **Upcoming events**: the next few events from your calendars (about 5: the last day shown is always
+  shown in full, so the list can run a little over), grouped under a small
   header per day (Today, Tomorrow, Tue, Dec 1, …) with a line between days. Each row has the
   calendar's color as a square, the title and the start time (**All day**, or **Now** while it is
   happening). Click an event for its details (time, place, notes, and a button that opens Apple

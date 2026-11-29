@@ -9050,7 +9050,14 @@ class CalendarFeeds {
       }
     }
     out.sort((a, b) => a.start - b.start || (b.allDay ? 1 : 0) - (a.allDay ? 1 : 0) || a.title.localeCompare(b.title));
-    return limit ? out.slice(0, limit) : out;
+    if (!limit || out.length <= limit) return out;
+    // the limit is a target: the last day shown is always shown in full
+    const today = calDayStart(now);
+    const dayOf = (ev) => Math.max(calDayStart(ev.start), today);
+    const lastDay = dayOf(out[limit - 1]);
+    let n = limit;
+    while (n < out.length && dayOf(out[n]) === lastDay) n++;
+    return out.slice(0, n);
   }
 
   // "none" (no calendars), "loading" (first fetch), "error" (nothing could be read), "ok"

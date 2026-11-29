@@ -901,13 +901,20 @@ body:not(.is-mobile) .nk-sb-row.is-expandable:hover .nk-sb-icon { visibility: hi
    then Notion-style rows: the calendar's color as a rounded square, the title, the time on the right. */
 .nk-sb-day {
   margin: 6px 6px 2px;
-  padding-top: 6px;
-  border-top: 1px solid var(--background-modifier-border);
   font-size: 11px;
   font-weight: 600;
   color: var(--text-muted);
 }
-.nk-sb-day.is-first { margin-top: 0; padding-top: 2px; border-top: none; }
+/* the divider between days: a centered line, three quarters of the row's width */
+.nk-sb-day::before {
+  content: "";
+  display: block;
+  width: 75%;
+  margin: 0 auto 6px;
+  border-top: 1px solid var(--background-modifier-border);
+}
+.nk-sb-day.is-first { margin-top: 0; padding-top: 2px; }
+.nk-sb-day.is-first::before { display: none; }
 .nk-sb-cal-square { display: inline-block; width: 11px; height: 11px; border-radius: 3px; flex: 0 0 auto; }
 .nk-sb-event .nk-sb-name { color: var(--text-normal); }
 .nk-sb-event-time { flex: 0 0 auto; margin-left: 6px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
