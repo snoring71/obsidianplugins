@@ -3551,6 +3551,17 @@ function buttonToYaml(btn) {
   return obsidian.stringifyYaml(out).replace(/\s+$/, "");
 }
 
+// A button nested under a list item is indented with a tab, and Obsidian hands
+// the code block processor its lines with that tab still on them. YAML never
+// allows tabs as indentation, so drop leading tabs, then any indent shared by
+// every line, before parsing.
+function dedentButtonSource(src) {
+  const lines = String(src || "").split(/\r?\n/).map((l) => l.replace(/^\t+/, ""));
+  const widths = lines.filter((l) => l.trim()).map((l) => l.match(/^ */)[0].length);
+  const cut = widths.length ? Math.min(...widths) : 0;
+  return cut ? lines.map((l) => l.slice(Math.min(cut, l.match(/^ */)[0].length))).join("\n") : lines.join("\n");
+}
+
 function buttonBlock(btn) {
   return "```notion-button\n" + buttonToYaml(btn) + "\n```\n";
 }
@@ -3665,7 +3676,7 @@ class NoteButtons {
 
   parse(src) {
     let raw;
-    try { raw = obsidian.parseYaml(src); } catch (e) { return { error: e.message }; }
+    try { raw = obsidian.parseYaml(dedentButtonSource(src)); } catch (e) { return { error: e.message }; }
     if (raw === null || raw === undefined) raw = {};
     if (typeof raw !== "object" || Array.isArray(raw)) return { error: "the block should hold lines like  label: Add subtask" };
     return normalizeButton(raw);
@@ -3714,7 +3725,9 @@ class NoteButtons {
       const nl = data.includes("\r\n") ? "\r\n" : "\n";
       const lines = data.split(/\r?\n/);
       if (info && /^\s*(```|~~~)\s*notion-button/.test(lines[info.lineStart] || "")) {
-        lines.splice(info.lineStart, info.lineEnd - info.lineStart + 1, ...block.split("\n"));
+        // Keep the block nested where it was (e.g. a tab under a checklist item)
+        const indent = (lines[info.lineStart].match(/^\s*/) || [""])[0];
+        lines.splice(info.lineStart, info.lineEnd - info.lineStart + 1, ...block.split("\n").map((l) => indent + l));
         return lines.join(nl);
       }
       const body = src.replace(/\s+$/, "");
