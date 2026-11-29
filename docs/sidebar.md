@@ -14,6 +14,12 @@ it sits in the left drawer and closes itself after you open something.
   The pages inside it are the top level, the way Notion lists them, so the `Notion` folder itself has
   no row. To list a different folder (or the whole vault, with `Templates` and loose files), run the
   command **Choose the Notion sidebar's top folder**. Nothing on disk moves.
+- **Recents**: the pages and databases you opened most recently, newest first, with their icon and
+  title. Opening a database's own note or base shows the database. Set how many in the plugin's
+  settings under **Notion sidebar → Recent pages to show** (default 5, up to 50; 0 hides the section).
+  Each device keeps its own recents in Obsidian's local storage (`nk-sidebar-recent`), not in
+  `data.json`, so they never cause Sync conflicts. On a device's first run the list starts from
+  Obsidian's own recent files.
 
 Rows are laid out like Notion's: no chevron column, a small indent per level, and on desktop the
 chevron shows in place of the icon while you hover an expandable row. Phones and tablets have no
@@ -53,6 +59,7 @@ View icons are the ones set on the view tab bar. Everything else is in `data.jso
 | `favorites` | starred paths (a page's or database's folder) |
 | `icons` | icons for databases and folders, by path |
 | `closedSections` | collapsed section headers |
+| `recentCount` | how many Recents to show (unset = 5) |
 | `seeded` | first-run flag for the Notion seed. (`placed` is no longer used: whether the panel was already put in the left sidebar is remembered per device, because each device has its own layout.) |
 
 On first run the Private order and icons are copied from Notion's sidebar (RM Tasks, Notes Database,
