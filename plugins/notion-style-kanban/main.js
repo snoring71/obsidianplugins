@@ -7652,6 +7652,25 @@ class CommentSettingTab extends obsidian.PluginSettingTab {
         })
       );
 
+    new obsidian.Setting(containerEl).setName("Notion sidebar").setHeading();
+    new obsidian.Setting(containerEl)
+      .setName("Recent pages to show")
+      .setDesc(`How many recently viewed pages the sidebar lists under Recents, newest first (up to ${RECENT_KEEP}). 0 hides the section. Each device keeps its own recents.`)
+      .addText((t) => {
+        t.inputEl.type = "number";
+        t.inputEl.min = "0";
+        t.inputEl.max = String(RECENT_KEEP);
+        const nav = this.plugin.sidebarNav;
+        t.setPlaceholder(String(RECENT_DEFAULT)).setValue(nav && nav.conf().recentCount !== undefined ? String(nav.conf().recentCount) : "").onChange(async (v) => {
+          if (!nav) return;
+          const c = nav.conf();
+          if (v.trim() === "") delete c.recentCount;
+          else c.recentCount = Math.min(RECENT_KEEP, Math.max(0, Math.floor(Number(v) || 0)));
+          await this.plugin.saveData(this.plugin.settings);
+          nav.refreshViews();
+        });
+      });
+
     new obsidian.Setting(containerEl).setName("Relation sections").setHeading();
     new obsidian.Setting(containerEl)
       .setName("Show Sub-task and Related Notes as sections")
@@ -7769,6 +7788,9 @@ class CommentSettingTab extends obsidian.PluginSettingTab {
 // so it runs on iOS too. See docs/sidebar.md.
 
 const SIDEBAR_VIEW = "nk-sidebar";
+const RECENT_STORE = "nk-sidebar-recent"; // per-device local storage, not data.json
+const RECENT_KEEP = 50;
+const RECENT_DEFAULT = 5;
 // Notion's Private section, in its order and with its icons (seeded once into data.json)
 const SIDEBAR_SEED = [
   ["RM Tasks", "🎏"], ["Notes Database", "icons/database_purple"], ["Release Management", "icons/location_green"],
@@ -7793,11 +7815,12 @@ class SidebarNav {
     p.addCommand({ id: "open-notion-sidebar", name: "Open Notion sidebar", callback: () => this.reveal() });
     p.addCommand({ id: "notion-sidebar-root", name: "Choose the Notion sidebar's top folder", callback: () => this.chooseRoot() });
     p.registerEvent(this.app.vault.on("create", () => this.refreshSoon()));
-    p.registerEvent(this.app.vault.on("delete", (f) => { this.forget(f.path); this.refreshSoon(); }));
-    p.registerEvent(this.app.vault.on("rename", (f, old) => { this.moveKeys(old, f.path); this.refreshSoon(); }));
+    p.registerEvent(this.app.vault.on("delete", (f) => { this.forget(f.path); this.forgetRecent(f.path); this.refreshSoon(); }));
+    p.registerEvent(this.app.vault.on("rename", (f, old) => { this.moveKeys(old, f.path); this.moveRecent(old, f.path); this.refreshSoon(); }));
     p.registerEvent(this.app.vault.on("modify", (f) => { if (f.extension === "base") this.refreshSoon(); }));
     p.registerEvent(this.app.metadataCache.on("changed", () => this.refreshSoon())); // titles and icons
     p.registerEvent(this.app.workspace.on("active-leaf-change", () => this.eachView((v) => v.markActive())));
+    p.registerEvent(this.app.workspace.on("file-open", (f) => this.noteRecent(f)));
     p.registerEvent(this.app.workspace.on("file-menu", (menu, file) => {
       if (!this.listable(file)) return;
       const fav = this.isFavorite(file.path);
@@ -7829,6 +7852,89 @@ class SidebarNav {
       if (typeof a.saveLocalStorage === "function") a.saveLocalStorage("nk-sidebar-placed", "1");
       else window.localStorage.setItem("nk-sidebar-placed:" + a.vault.getName(), "1");
     } catch (e) {}
+  }
+
+  // ----- recently viewed pages -----
+  // Kept per device, like Obsidian's own recent files: what you looked at on the phone is not
+  // pushed into data.json (it would change on every click and fight with other devices over Sync).
+  // Newest first, at most RECENT_KEEP paths, so raising the setting shows older ones right away.
+
+  recentCount() {
+    const n = Number(this.conf().recentCount);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : RECENT_DEFAULT;
+  }
+
+  loadRecent() {
+    if (this.recent) return this.recent;
+    let list = null;
+    try {
+      const a = this.app;
+      const raw = typeof a.loadLocalStorage === "function" ? a.loadLocalStorage(RECENT_STORE) : window.localStorage.getItem(RECENT_STORE + ":" + a.vault.getName());
+      const v = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (Array.isArray(v)) list = v.filter((x) => typeof x === "string");
+    } catch (e) {}
+    // first run on this device: start from Obsidian's own recent files
+    if (!list) {
+      try { list = (this.app.workspace.getLastOpenFiles() || []).slice(); } catch (e) { list = []; }
+    }
+    this.recent = list.slice(0, RECENT_KEEP);
+    return this.recent;
+  }
+
+  saveRecent() {
+    try {
+      const a = this.app;
+      const raw = JSON.stringify(this.recent || []);
+      if (typeof a.saveLocalStorage === "function") a.saveLocalStorage(RECENT_STORE, raw);
+      else window.localStorage.setItem(RECENT_STORE + ":" + a.vault.getName(), raw);
+    } catch (e) {}
+  }
+
+  noteRecent(f) {
+    if (!(f instanceof obsidian.TFile) || !this.listable(f)) return;
+    const list = this.loadRecent();
+    if (list[0] === f.path) return;
+    this.recent = [f.path, ...list.filter((p) => p !== f.path)].slice(0, RECENT_KEEP);
+    this.saveRecent();
+    if (this.recentCount() > 0) this.refreshSoon();
+  }
+
+  forgetRecent(path) {
+    const list = this.loadRecent();
+    const next = list.filter((p) => p !== path && !p.startsWith(path + "/"));
+    if (next.length === list.length) return;
+    this.recent = next;
+    this.saveRecent();
+  }
+
+  moveRecent(oldPath, newPath) {
+    const list = this.loadRecent();
+    let changed = false;
+    this.recent = list.map((p) => {
+      const q = p === oldPath ? newPath : p.startsWith(oldPath + "/") ? newPath + p.slice(oldPath.length) : p;
+      if (q !== p) changed = true;
+      return q;
+    });
+    if (changed) this.saveRecent();
+  }
+
+  // rows for the Recents section: a folder's own note or base shows as that page or database
+  recentNodes() {
+    const out = [];
+    const seen = new Set();
+    const max = this.recentCount();
+    for (const p of this.loadRecent()) {
+      if (out.length >= max) break;
+      const f = this.app.vault.getAbstractFileByPath(p);
+      if (!(f instanceof obsidian.TFile) || !this.listable(f)) continue;
+      if (f.path.split("/").some((part) => part.startsWith("."))) continue;
+      const key = this.favKey(f.path);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const target = key === f.path ? f : this.app.vault.getAbstractFileByPath(key);
+      if (target) out.push(this.node(target));
+    }
+    return out;
   }
 
   unload() {
@@ -8172,6 +8278,7 @@ class SidebarView extends obsidian.ItemView {
     const root = nav.rootFolder();
     const rootNode = { key: c.root || "", kind: "folder", folder: root };
     await this.section(box, "private", root.isRoot() ? this.app.vault.getName() : "Private", await nav.children(rootNode), rootNode);
+    if (nav.recentCount() > 0) await this.section(box, "recents", "Recents", nav.recentNodes(), null, { flat: true, empty: "No recent pages yet" });
 
     if (id !== this.renderId) return; // a newer render started meanwhile
     const scroll = this.contentEl.scrollTop;
@@ -8189,7 +8296,8 @@ class SidebarView extends obsidian.ItemView {
     return el;
   }
 
-  async section(box, id, label, nodes, parentNode) {
+  async section(box, id, label, nodes, parentNode, opts) {
+    opts = opts || {};
     const nav = this.nav;
     const c = nav.conf();
     const sec = box.createDiv({ cls: "nk-sb-section" });
@@ -8210,16 +8318,17 @@ class SidebarView extends obsidian.ItemView {
     if (closed) { sec.addClass("is-closed"); return; }
     const list = sec.createDiv({ cls: "nk-sb-list" });
     // favorites are their own list: they keep the order they were added in
-    for (const n of nodes) await this.row(list, n, 0, parentNode ? parentNode.key : null, nodes, id);
-    if (!nodes.length) list.createDiv({ cls: "nk-sb-empty", text: "No pages inside" });
+    // Recents rows are flat: no chevron, no dragging (their order is the order you opened them in)
+    for (const n of nodes) await this.row(list, n, 0, parentNode ? parentNode.key : null, opts.flat ? null : nodes, id, opts.flat);
+    if (!nodes.length) list.createDiv({ cls: "nk-sb-empty", text: opts.empty || "No pages inside" });
   }
 
-  async row(list, n, depth, parentKey, siblings, sectionId) {
+  async row(list, n, depth, parentKey, siblings, sectionId, flat) {
     const nav = this.nav;
     const el = list.createDiv({ cls: `nk-sb-row nk-sb-${n.kind}` });
     el.style.setProperty("--nk-depth", String(depth));
     const exKey = `${sectionId}|${n.key}`;
-    const canExpand = nav.expandable(n);
+    const canExpand = !flat && nav.expandable(n);
     // on desktop the chevron takes the icon's place on hover, like Notion, so there is no chevron column
     if (canExpand) el.addClass("is-expandable");
     const open = canExpand && nav.isExpanded(exKey);
