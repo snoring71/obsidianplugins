@@ -1183,3 +1183,31 @@ body:not(.is-mobile) .nk-sb-row.is-expandable:hover .nk-sb-icon { visibility: hi
 .nt-link-icon.nk-img-icon img { max-width: 14px; max-height: 14px; }
 /* a parent shown only because a sub-item matched the view's filter */
 .nt-row.is-context > .nt-td { opacity: 0.5; }
+
+/* ---------- view zoom (per view, per device) ---------- */
+.nk-root > .nk-board, .nt-root > .nt-table { zoom: var(--nk-zoom, 1); }
+.nk-zoom-host { position: relative; }
+.nk-zoom {
+  position: absolute;
+  right: 14px;
+  bottom: calc(10px + var(--view-bottom-spacing, 0px));
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-primary);
+  box-shadow: var(--shadow-s);
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+  font-size: 12px;
+}
+.nk-zoom:hover, .nk-zoom.is-zoomed { opacity: 1; }
+.nk-zoom-btn { width: 24px; height: 24px; padding: 4px; display: inline-flex; align-items: center; justify-content: center; }
+.nk-zoom-btn svg { width: 14px; height: 14px; }
+.nk-zoom-label { min-width: 38px; text-align: center; color: var(--text-muted); cursor: pointer; font-variant-numeric: tabular-nums; }
+.nk-zoom-label:hover { color: var(--text-normal); }
+.is-mobile .nk-zoom-btn { width: 30px; height: 30px; }
+.is-mobile .nk-zoom { opacity: 0.85; }

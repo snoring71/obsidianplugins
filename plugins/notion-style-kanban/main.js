@@ -226,6 +226,7 @@ class NotionKanbanView extends obsidian.BasesView {
   onload() {
     if (this.plugin.kanbanViews) this.plugin.kanbanViews.add(this);
     this.rootEl = this.containerEl.createDiv({ cls: "nk-root" });
+    this.initZoom();
     // Sub-tasks are usually filtered out of the board, so watch them directly.
     this.registerEvent(
       this.app.metadataCache.on("changed", (file) => {
@@ -242,6 +243,7 @@ class NotionKanbanView extends obsidian.BasesView {
 
   onunload() {
     if (this.plugin.kanbanViews) this.plugin.kanbanViews.delete(this);
+    this.stopZoom();
     if (this.rootEl) this.rootEl.remove();
     this.rootEl = null;
   }
@@ -470,6 +472,7 @@ class NotionKanbanView extends obsidian.BasesView {
       });
     }
 
+    this.applyZoom();
     root.scrollLeft = scrollLeft;
     root.scrollTop = scrollTop;
   }
@@ -798,11 +801,13 @@ class NotionTableView extends obsidian.BasesView {
 
   onload() {
     this.rootEl = this.containerEl.createDiv({ cls: "nt-root" });
+    this.initZoom();
     this.registerEvent(this.app.metadataCache.on("changed", (file) => { if (this.linked.has(file.path)) this.renderSoon(); }));
     this.registerEvent(this.app.workspace.on("nk:schema-changed", () => this.renderSoon()));
   }
 
   onunload() {
+    this.stopZoom();
     if (this.rootEl) this.rootEl.remove();
     this.rootEl = null;
   }
@@ -953,6 +958,7 @@ class NotionTableView extends obsidian.BasesView {
       if (!tree) for (const e of g.entries) this.renderRow(body, e, order);
       else this.renderTree(body, tree.roots, tree.kids, order, 0, new Set());
     }
+    this.applyZoom();
     root.scrollTop = scrollTop;
     root.scrollLeft = scrollLeft;
   }
@@ -1211,7 +1217,7 @@ class NotionTableView extends obsidian.BasesView {
     const start = this.widthOf(id, w);
     this.resizing = true;
     const move = (e) => {
-      w[id] = Math.max(60, Math.round(start + e.clientX - startX));
+      w[id] = Math.max(60, Math.round(start + (e.clientX - startX) / (this.zoom || 1)));
       table.style.setProperty("--nt-cols", order.map((x) => `${this.widthOf(x, w)}px`).join(" "));
     };
     const up = () => {
@@ -1397,6 +1403,124 @@ NotionKanbanView.prototype.boardBaseFile = function () {
   const link = parseLink(asString(this.fm(e.file).base)).linkpath;
   return link ? this.app.metadataCache.getFirstLinkpathDest(link, e.file.path) : null;
 };
+
+// ---------- view zoom (per view, per device) ----------
+// Obsidian's mobile apps have no page zoom, so wide boards need sideways scrolling on a
+// tablet. Each board/table view gets its own zoom level: the − / % / + control in its
+// bottom-right corner, a two-finger pinch on touch screens, or the zoom commands. The
+// level is kept in this device's local storage (not data.json), so the iPad can show a
+// view smaller while the desktop keeps it at 100%.
+const ZOOM_STORE = "nk-view-zoom";
+const ZOOM_MIN = 0.4, ZOOM_MAX = 1.6, ZOOM_STEP = 0.1;
+const clampZoom = (z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100));
+function loadZoomMap(app) {
+  try {
+    const raw = typeof app.loadLocalStorage === "function" ? app.loadLocalStorage(ZOOM_STORE) : window.localStorage.getItem(ZOOM_STORE + ":" + app.vault.getName());
+    const m = typeof raw === "string" ? JSON.parse(raw) : raw;
+    return m && typeof m === "object" ? m : {};
+  } catch (e) { return {}; }
+}
+function saveZoomMap(app, m) {
+  const raw = JSON.stringify(m);
+  try {
+    if (typeof app.saveLocalStorage === "function") app.saveLocalStorage(ZOOM_STORE, raw);
+    else window.localStorage.setItem(ZOOM_STORE + ":" + app.vault.getName(), raw);
+  } catch (e) {}
+}
+
+const ViewZoom = {
+  zoomKey() {
+    const base = this.boardBaseFile();
+    let name = "";
+    try { name = (this.config && this.config.name) || ""; } catch (e) {}
+    return (base ? base.path : "") + "::" + name;
+  },
+  getZoom() {
+    const z = Number(loadZoomMap(this.app)[this.zoomKey()]);
+    return Number.isFinite(z) && z > 0 ? clampZoom(z) : 1;
+  },
+  setZoom(z, save = true) {
+    z = clampZoom(z);
+    this.zoom = z;
+    if (save) {
+      const m = loadZoomMap(this.app);
+      if (z === 1) delete m[this.zoomKey()];
+      else m[this.zoomKey()] = z;
+      saveZoomMap(this.app, m);
+    }
+    this.applyZoom();
+  },
+  applyZoom() {
+    if (!this.rootEl) return;
+    if (this.zoom == null || this.zoomFor !== this.zoomKey()) {
+      this.zoomFor = this.zoomKey();
+      this.zoom = this.getZoom();
+    }
+    this.rootEl.style.setProperty("--nk-zoom", String(this.zoom));
+    if (this.zoomLabel) this.zoomLabel.setText(Math.round(this.zoom * 100) + "%");
+    if (this.zoomEl) this.zoomEl.toggleClass("is-zoomed", this.zoom !== 1);
+  },
+  zoomBy(step) {
+    this.setZoom((this.zoom || 1) + step);
+  },
+  initZoom() {
+    if (!this.plugin.zoomViews) this.plugin.zoomViews = new Set();
+    this.plugin.zoomViews.add(this);
+    this.containerEl.addClass("nk-zoom-host");
+    const bar = (this.zoomEl = this.containerEl.createDiv({ cls: "nk-zoom" }));
+    const btn = (icon, label, fn) => {
+      const b = bar.createDiv({ cls: "nk-zoom-btn clickable-icon", attr: { "aria-label": label } });
+      setIconSafe(b, [icon]);
+      b.onclick = (ev) => { ev.stopPropagation(); fn(); };
+      return b;
+    };
+    btn("minus", "Zoom out", () => this.zoomBy(-ZOOM_STEP));
+    this.zoomLabel = bar.createDiv({ cls: "nk-zoom-label", attr: { "aria-label": "Reset zoom to 100%" } });
+    this.zoomLabel.onclick = (ev) => { ev.stopPropagation(); this.setZoom(1); };
+    btn("plus", "Zoom in", () => this.zoomBy(ZOOM_STEP));
+    this.applyZoom();
+    this.wirePinch();
+  },
+  stopZoom() {
+    if (this.plugin.zoomViews) this.plugin.zoomViews.delete(this);
+    if (this.zoomEl) this.zoomEl.remove();
+    this.zoomEl = this.zoomLabel = null;
+  },
+  // two-finger pinch on the board; keeps the spot between the fingers in place
+  wirePinch() {
+    const root = this.rootEl;
+    let p = null;
+    const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const mid = (t) => {
+      const r = root.getBoundingClientRect();
+      return { x: (t[0].clientX + t[1].clientX) / 2 - r.left, y: (t[0].clientY + t[1].clientY) / 2 - r.top };
+    };
+    root.addEventListener("touchstart", (ev) => {
+      if (ev.touches.length !== 2) return;
+      const m = mid(ev.touches);
+      const z = this.zoom || 1;
+      p = { d: dist(ev.touches), z, x: (root.scrollLeft + m.x) / z, y: (root.scrollTop + m.y) / z };
+    }, { passive: true });
+    root.addEventListener("touchmove", (ev) => {
+      if (!p || ev.touches.length !== 2) return;
+      ev.preventDefault();
+      const z = clampZoom(p.z * (dist(ev.touches) / p.d));
+      if (z !== this.zoom) this.setZoom(z, false);
+      const m = mid(ev.touches);
+      root.scrollLeft = p.x * this.zoom - m.x;
+      root.scrollTop = p.y * this.zoom - m.y;
+    }, { passive: false });
+    const end = (ev) => {
+      if (!p || ev.touches.length >= 2) return;
+      p = null;
+      this.setZoom(this.zoom || 1);
+    };
+    root.addEventListener("touchend", end);
+    root.addEventListener("touchcancel", end);
+  },
+};
+Object.assign(NotionKanbanView.prototype, ViewZoom);
+Object.assign(NotionTableView.prototype, ViewZoom);
 
 function viewOptions() {
   return [
@@ -9679,6 +9803,26 @@ class NotionStyleKanbanPlugin extends obsidian.Plugin {
     if (!this.settings.propertyVisibility) this.settings.propertyVisibility = {};
     if (!this.settings.propertyVisibility[RUN_KEY]) this.settings.propertyVisibility[RUN_KEY] = "hide";
     if (!this.settings.propertyVisibility[ORDER_KEY]) this.settings.propertyVisibility[ORDER_KEY] = "hide";
+
+    // zoom the board/table view in the active tab (per view, per device)
+    const activeZoomView = () => {
+      const leaf = this.app.workspace.getMostRecentLeaf ? this.app.workspace.getMostRecentLeaf() : this.app.workspace.activeLeaf;
+      const host = leaf && leaf.view && leaf.view.containerEl;
+      if (!host) return null;
+      return [...(this.zoomViews || [])].find((v) => v.containerEl && v.containerEl.isConnected && host.contains(v.containerEl) && v.containerEl.offsetParent !== null) || null;
+    };
+    const zoomCmd = (id, name, fn) => this.addCommand({
+      id, name,
+      checkCallback: (checking) => {
+        const v = activeZoomView();
+        if (!v) return false;
+        if (!checking) fn(v);
+        return true;
+      },
+    });
+    zoomCmd("zoom-in-view", "Zoom in on this board or table view", (v) => v.zoomBy(ZOOM_STEP));
+    zoomCmd("zoom-out-view", "Zoom out of this board or table view", (v) => v.zoomBy(-ZOOM_STEP));
+    zoomCmd("zoom-reset-view", "Reset zoom of this board or table view", (v) => v.setZoom(1));
 
     this.addCommand({
       id: "apply-notion-titles",
