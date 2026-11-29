@@ -20,6 +20,41 @@ it sits in the left drawer and closes itself after you open something.
   Each device keeps its own recents in Obsidian's local storage (`nk-sidebar-recent`), not in
   `data.json`, so they never cause Sync conflicts. On a device's first run the list starts from
   Obsidian's own recent files.
+- **Upcoming events**: the next few events from your calendars (default 5), grouped under a small
+  header per day (Today, Tomorrow, Tue, Dec 1, …) with a line between days. Each row has the
+  calendar's color as a square, the title and the start time (**All day**, or **Now** while it is
+  happening). Click an event for its details (time, place, notes, and a button that opens Apple
+  Calendar on that day on a Mac, iPhone or iPad, or iCloud Calendar on Windows). **View all** lists the
+  next 30 days. The refresh icon on the section header fetches the calendars again right away.
+
+## Connecting Apple (iCloud) calendars
+
+Obsidian cannot read Apple's Calendar database on any platform, so each calendar is read from its
+**public link** (an `.ics` feed), which works the same on Windows, Mac, iPhone and iPad:
+
+1. Share the calendar as a public calendar and copy its link (it starts with `webcal://`).
+   - Mac: Calendar → right-click the calendar → **Sharing Settings…** / **Share Calendar…** → tick
+     **Public Calendar** → copy the link.
+   - iPhone/iPad: Calendar → **Calendars** → ⓘ next to the calendar → turn on **Public Calendar** →
+     **Share Link…** → **Copy**.
+2. In Obsidian: **Settings → Notion-style Kanban → Calendars → Add a calendar**, paste, **Add**.
+   Do this once; Sync copies the link to your other devices.
+
+Each calendar row in settings can be renamed, given another color (the reset button goes back to the
+calendar's own Apple color, read from the feed), hidden, or removed. **Upcoming events to show** sets
+how many rows the sidebar shows (0 hides the section).
+
+Notes:
+
+- Anyone who has a public link can view that calendar (not change it). The links are stored in
+  `data.json` (`sidebar.calendars`), which Obsidian Sync copies (encrypted) to your devices. No
+  Apple ID password or app-specific password is used or stored.
+- Feeds are fetched when Obsidian opens and then every 15 minutes. Apple can take a little while to
+  publish changes to a public calendar, so a just-made edit may show up a few minutes late.
+- The next 60 days of events are cached per device in local storage (`nk-sidebar-calendar`), so the
+  section shows instantly and works offline.
+- Repeating events (daily, weekly, monthly such as "last Friday", yearly), moved or deleted single
+  occurrences, all-day and multi-day events, and time zones are handled. Cancelled events are hidden.
 
 Rows are laid out like Notion's: no chevron column, a small indent per level, and on desktop the
 chevron shows in place of the icon while you hover an expandable row. Phones and tablets have no
@@ -60,6 +95,8 @@ View icons are the ones set on the view tab bar. Everything else is in `data.jso
 | `icons` | icons for databases and folders, by path |
 | `closedSections` | collapsed section headers |
 | `recentCount` | how many Recents to show (unset = 5) |
+| `eventCount` | how many Upcoming events to show (unset = 5, 0 hides) |
+| `calendars` | calendars as `{ url, name?, color?, off? }`: the public link, plus your own name, color and hidden flag |
 | `seeded` | first-run flag for the Notion seed. (`placed` is no longer used: whether the panel was already put in the left sidebar is remembered per device, because each device has its own layout.) |
 
 On first run the Private order and icons are copied from Notion's sidebar (RM Tasks, Notes Database,

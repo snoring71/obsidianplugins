@@ -897,6 +897,37 @@ body:not(.is-mobile) .nk-sb-row.is-expandable:hover .nk-sb-icon { visibility: hi
 .is-mobile .nk-sb-row,
 .is-mobile .nk-sb-action { min-height: 36px; }
 .is-mobile .nk-sb-empty { padding-left: calc(56px + var(--nk-depth, 0) * var(--nk-indent)); }
+/* sidebar: Upcoming events. A small header per day with a hairline above it (except the first),
+   then Notion-style rows: the calendar's color as a rounded square, the title, the time on the right. */
+.nk-sb-day {
+  margin: 6px 6px 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--background-modifier-border);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.nk-sb-day.is-first { margin-top: 0; padding-top: 2px; border-top: none; }
+.nk-sb-cal-square { display: inline-block; width: 11px; height: 11px; border-radius: 3px; flex: 0 0 auto; }
+.nk-sb-event .nk-sb-name { color: var(--text-normal); }
+.nk-sb-event-time { flex: 0 0 auto; margin-left: 6px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.nk-sb-event-time.is-now { color: var(--interactive-accent); font-weight: 600; }
+.nk-sb-event-more,
+.nk-sb-event-more .nk-sb-name { color: var(--text-faint); }
+.nk-sb-event-more:hover .nk-sb-name { color: var(--text-muted); }
+.nk-sb-event-empty { padding-left: 34px; }
+.nk-cal-modal .nk-cal-title { margin: 0 0 10px; }
+.nk-cal-line { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; color: var(--text-normal); word-break: break-word; }
+.nk-cal-line-icon { display: inline-flex; flex: 0 0 auto; padding-top: 2px; color: var(--text-muted); }
+.nk-cal-line-icon svg { width: 16px; height: 16px; }
+.nk-cal-calendar { align-items: center; color: var(--text-muted); }
+.nk-cal-calendar .nk-sb-cal-square { margin: 0 2px 0 3px; }
+.nk-cal-notes { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: var(--background-secondary); white-space: pre-wrap; font-size: 13px; max-height: 240px; overflow: auto; }
+.nk-cal-all-list { max-height: 60vh; overflow: auto; }
+.nk-cal-foot { display: flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 12px; color: var(--text-faint); }
+.nk-cal-foot button { margin-left: auto; }
+.nk-cal-error { color: var(--text-error); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.nk-cal-url-input { width: 100%; min-width: 220px; }
 /* ---------- @ menu, date chips, date editor, inbox ---------- */
 .nk-at-item { flex-direction: column; align-items: stretch; }
 .nk-at-header { font-size: var(--font-ui-smaller); font-weight: 600; color: var(--text-muted); margin: 2px 0 6px; pointer-events: none; }
