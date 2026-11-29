@@ -7638,6 +7638,147 @@ class CommentSettingTab extends obsidian.PluginSettingTab {
     this.plugin = plugin;
   }
 
+  // Notion sidebar → Upcoming events: how many, and the calendars' links
+  calendarSettings(containerEl) {
+    const nav = this.plugin.sidebarNav;
+    if (!nav || !nav.cal) return;
+    const feeds = nav.cal;
+    const conf = nav.conf();
+    const save = async () => {
+      await this.plugin.saveData(this.plugin.settings);
+      nav.refreshViews();
+    };
+    new obsidian.Setting(containerEl)
+      .setName("Upcoming events to show")
+      .setDesc(`How many upcoming calendar events the sidebar lists under Recents (up to ${CAL_MAX}). 0 hides the section.`)
+      .addText((t) => {
+        t.inputEl.type = "number";
+        t.inputEl.min = "0";
+        t.inputEl.max = String(CAL_MAX);
+        t.setPlaceholder(String(CAL_DEFAULT)).setValue(conf.eventCount !== undefined ? String(conf.eventCount) : "").onChange(async (v) => {
+          if (v.trim() === "") delete conf.eventCount;
+          else conf.eventCount = Math.min(CAL_MAX, Math.max(0, Math.floor(Number(v) || 0)));
+          await save();
+        });
+      });
+
+    // iCloud sign-in: private, nothing made public
+    const icloud = new DocumentFragment();
+    icloud.appendText("Show your iCloud calendars without making them public. Sign in with your Apple ID and an app-specific password (make one at account.apple.com → Sign-In and Security → App-Specific Passwords; it only works for calendars, contacts and mail, not for signing in to your Apple account). ");
+    icloud.createEl("br");
+    icloud.appendText("Your Apple ID is saved in data.json, which Sync copies to your devices. The password is never put in data.json: it is saved only on this device, in Obsidian's keychain, so enter it once on each device.");
+    new obsidian.Setting(containerEl).setName("iCloud calendars").setDesc(icloud);
+    let idDraft = feeds.appleId();
+    let pwDraft = "";
+    const hasPw = !!feeds.password();
+    new obsidian.Setting(containerEl).setName("Apple ID").addText((t) => {
+      t.inputEl.autocapitalize = "off";
+      t.inputEl.spellcheck = false;
+      t.setPlaceholder("name@icloud.com").setValue(idDraft).onChange((v) => { idDraft = v.trim(); });
+    });
+    const pwSetting = new obsidian.Setting(containerEl)
+      .setName("App-specific password")
+      .setDesc(hasPw ? "Saved on this device." : "Not saved on this device yet.")
+      .addText((t) => {
+        t.inputEl.type = "password";
+        t.inputEl.autocomplete = "off";
+        t.setPlaceholder(hasPw ? "•••• (saved)" : "xxxx-xxxx-xxxx-xxxx").onChange((v) => { pwDraft = v.trim(); });
+      });
+    if (hasPw) {
+      pwSetting.addExtraButton((b) => b.setIcon("log-out").setTooltip("Forget the password on this device").onClick(() => {
+        feeds.setPassword("");
+        nav.refreshViews();
+        this.display();
+      }));
+    }
+    pwSetting.addButton((b) => b.setButtonText(feeds.appleId() && hasPw ? "Reconnect" : "Connect").setCta().onClick(async () => {
+      const id = idDraft || feeds.appleId();
+      const pw = (pwDraft || feeds.password()).replace(/\s+/g, "");
+      if (!id || !pw) return new obsidian.Notice("Enter your Apple ID and an app-specific password.");
+      b.setDisabled(true).setButtonText("Connecting…");
+      try {
+        const n = await feeds.connect(id, pw);
+        feeds.setPassword(pw);
+        if (conf.closedSections) conf.closedSections = conf.closedSections.filter((s) => s !== "events");
+        await this.plugin.saveData(this.plugin.settings);
+        await feeds.refresh(true);
+        new obsidian.Notice(`Connected to iCloud: ${n} calendar${n === 1 ? "" : "s"}.`);
+      } catch (e) {
+        new obsidian.Notice(`Could not connect to iCloud: ${(e && e.message) || e}`, 10000);
+      }
+      nav.refreshViews();
+      this.display();
+    }));
+
+    const cals = feeds.calendars();
+    cals.forEach((cal) => {
+      const e = feeds.entry(cal);
+      const isIcloud = cal.kind === "icloud";
+      let host = "";
+      try { host = isIcloud ? "iCloud" : new URL(calHttpUrl(cal.url)).host; } catch (err) { host = "link"; }
+      const desc = e && e.error ? `⚠ ${e.error}` : e ? `${host} · ${(e.events || []).length} events in the next ${CAL_HORIZON_DAYS} days` : `${host} · not loaded yet`;
+      const s = new obsidian.Setting(containerEl)
+        .setName(feeds.name(cal))
+        .setDesc(desc)
+        .addText((t) => t.setPlaceholder(cal.appleName || (e && e.name) || "Name").setValue(cal.name || "").onChange(async (v) => {
+          cal.name = v.trim();
+          if (!cal.name) delete cal.name;
+          await save();
+        }))
+        .addColorPicker((cp) => cp.setValue(feeds.color(cal)).onChange(async (v) => {
+          cal.color = v;
+          await save();
+        }))
+        .addToggle((t) => t.setTooltip("Show this calendar").setValue(!cal.off).onChange(async (v) => {
+          if (v) delete cal.off;
+          else cal.off = true;
+          await save();
+        }))
+        .addExtraButton((b) => b.setIcon("rotate-ccw").setTooltip("Use the calendar's own color").onClick(async () => {
+          delete cal.color;
+          await save();
+          this.display();
+        }));
+      // iCloud calendars come back on the next Connect, so they are hidden with the toggle instead
+      if (!isIcloud) {
+        s.addExtraButton((b) => b.setIcon("trash").setTooltip("Remove calendar").onClick(async () => {
+          conf.calendars = conf.calendars.filter((x) => x !== cal);
+          await save();
+          feeds.saveCache();
+          this.display();
+        }));
+      }
+    });
+
+    const how = new DocumentFragment();
+    how.appendText("Or add a calendar by its public link (webcal://…). Anyone who has a public link can view that calendar. On a Mac: Calendar → right-click the calendar → Sharing Settings… → Public Calendar. On an iPhone or iPad: Calendar → Calendars → ⓘ → Public Calendar → Share Link.");
+    let pending = "";
+    new obsidian.Setting(containerEl)
+      .setName("Add a public calendar link")
+      .setDesc(how)
+      .addText((t) => {
+        t.inputEl.addClass("nk-cal-url-input");
+        t.setPlaceholder("webcal://p…-caldav.icloud.com/published/2/…").onChange((v) => { pending = v.trim(); });
+      })
+      .addButton((b) => b.setButtonText("Add").setCta().onClick(async () => {
+        const url = pending;
+        if (!/^(webcals?|https?):\/\//i.test(url)) return new obsidian.Notice("Paste the calendar's link: it starts with webcal:// or https://");
+        if (cals.some((c) => calHttpUrl(c.url) === calHttpUrl(url))) return new obsidian.Notice("That calendar is already added.");
+        if (!Array.isArray(conf.calendars)) conf.calendars = [];
+        const cal = { url };
+        conf.calendars.push(cal);
+        if (conf.closedSections) conf.closedSections = conf.closedSections.filter((s) => s !== "events");
+        await this.plugin.saveData(this.plugin.settings);
+        b.setDisabled(true).setButtonText("Loading…");
+        await feeds.refresh(true);
+        const e = feeds.entry(cal);
+        if (e && e.error) new obsidian.Notice(`Added, but it could not be read yet: ${e.error}`, 8000);
+        else new obsidian.Notice(`Added "${feeds.name(cal)}".`);
+        nav.refreshViews();
+        this.display();
+      }));
+  }
+
   display() {
     const { containerEl } = this;
     containerEl.empty();
@@ -7670,6 +7811,8 @@ class CommentSettingTab extends obsidian.PluginSettingTab {
           nav.refreshViews();
         });
       });
+
+    this.calendarSettings(containerEl);
 
     new obsidian.Setting(containerEl).setName("Relation sections").setHeading();
     new obsidian.Setting(containerEl)
@@ -7811,6 +7954,8 @@ class SidebarNav {
     const p = this.plugin;
     this.conf(); // make sure data.json has the block (and the Notion seed) before the first render
     p.registerView(SIDEBAR_VIEW, (leaf) => new SidebarView(leaf, this));
+    this.cal = new CalendarFeeds(this);
+    this.cal.load();
     p.addRibbonIcon("panel-left", "Notion sidebar", () => this.reveal());
     p.addCommand({ id: "open-notion-sidebar", name: "Open Notion sidebar", callback: () => this.reveal() });
     p.addCommand({ id: "notion-sidebar-root", name: "Choose the Notion sidebar's top folder", callback: () => this.chooseRoot() });
@@ -8236,6 +8381,814 @@ class SidebarNav {
   }
 }
 
+// ---------- Upcoming events: calendars read from ICS links (iCloud public calendars) ----------
+// Obsidian has no access to Apple's Calendar database (EventKit) on any platform, so each calendar
+// is read from its published link (iCloud: Calendar → share → Public Calendar). requestUrl is used
+// because it works on desktop and iOS and is not blocked by CORS. Feeds are fetched every 15
+// minutes and the next CAL_HORIZON_DAYS of events are cached per device in local storage, so the
+// list shows right away (and offline). The links themselves live in data.json, so every synced
+// device gets them. See docs/sidebar.md.
+
+const CAL_CACHE = "nk-sidebar-calendar"; // per-device local storage, not data.json
+const CAL_DEFAULT = 5;
+const CAL_MAX = 30;
+const CAL_REFRESH_MS = 15 * 60 * 1000;
+const CAL_HORIZON_DAYS = 60;
+const CAL_ALL_DAYS = 30; // how far "View all" looks ahead
+const CAL_DAY = 86400000;
+// used when a feed has no color of its own (Apple Calendar's palette)
+const CAL_COLORS = ["#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#1badf8", "#cc73e1", "#a2845e"];
+const CAL_WD = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
+// time zone names Outlook/Exchange put in invites, mapped to IANA names
+const CAL_WIN_TZ = {
+  "Eastern Standard Time": "America/New_York", "Central Standard Time": "America/Chicago",
+  "Mountain Standard Time": "America/Denver", "US Mountain Standard Time": "America/Phoenix",
+  "Pacific Standard Time": "America/Los_Angeles", "Alaskan Standard Time": "America/Anchorage",
+  "Hawaiian Standard Time": "Pacific/Honolulu", "Atlantic Standard Time": "America/Halifax",
+  "GMT Standard Time": "Europe/London", "Greenwich Standard Time": "Atlantic/Reykjavik",
+  "W. Europe Standard Time": "Europe/Berlin", "Romance Standard Time": "Europe/Paris",
+  "Central Europe Standard Time": "Europe/Budapest", "Central European Standard Time": "Europe/Warsaw",
+  "E. Europe Standard Time": "Europe/Chisinau", "FLE Standard Time": "Europe/Kiev",
+  "India Standard Time": "Asia/Kolkata", "China Standard Time": "Asia/Shanghai",
+  "Tokyo Standard Time": "Asia/Tokyo", "Korea Standard Time": "Asia/Seoul",
+  "AUS Eastern Standard Time": "Australia/Sydney", "UTC": "UTC", "Coordinated Universal Time": "UTC",
+};
+
+const calFormatters = new Map();
+function calFormatter(tz) {
+  if (calFormatters.has(tz)) return calFormatters.get(tz);
+  let f = null;
+  try {
+    f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+  } catch (e) {}
+  calFormatters.set(tz, f);
+  return f;
+}
+
+// a TZID as written in the feed → an IANA name Intl knows, or null (then the time is read as local)
+function calZone(tzid) {
+  if (!tzid) return null;
+  const name = String(tzid).replace(/^"|"$/g, "").trim();
+  if (calFormatter(name)) return name;
+  if (CAL_WIN_TZ[name] && calFormatter(CAL_WIN_TZ[name])) return CAL_WIN_TZ[name];
+  const m = name.match(/([A-Za-z_]+\/[A-Za-z_+\-]+(?:\/[A-Za-z_+\-]+)?)$/); // "/mozilla.org/…/America/New_York"
+  if (m && calFormatter(m[1])) return m[1];
+  return null;
+}
+
+// how far `tz` is ahead of UTC at instant t, in ms
+function calOffset(t, tz) {
+  const f = calFormatter(tz);
+  if (!f) return 0;
+  const p = {};
+  for (const x of f.formatToParts(new Date(t))) p[x.type] = x.value;
+  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second);
+  return asUtc - Math.floor(t / 1000) * 1000;
+}
+
+// A "civil" time is a wall-clock time stored as if it were UTC (Date.UTC of its fields), so date
+// arithmetic for recurrences never trips over daylight saving. zone: "utc", an IANA name, or null
+// (floating: the device's own time zone). This turns it into a real instant.
+function calInstant(civil, zone) {
+  if (zone === "utc") return civil;
+  if (!zone) {
+    const d = new Date(civil);
+    return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()).getTime();
+  }
+  let t = civil - calOffset(civil, zone);
+  const o2 = calOffset(t, zone);
+  if (civil - o2 !== t) t = civil - o2;
+  return t;
+}
+
+// the reverse: a real instant → its wall-clock time in zone, as a civil time
+function calCivil(t, zone) {
+  if (zone === "utc") return t;
+  if (!zone) return t - new Date(t).getTimezoneOffset() * 60000;
+  return t + calOffset(t, zone);
+}
+
+function calUnescape(s) {
+  return String(s || "").replace(/\\([nN,;\\])/g, (m, c) => (c === "n" || c === "N" ? "\n" : c));
+}
+
+// one property line → { name, params, value }
+function calLine(line) {
+  let i = 0;
+  let q = false;
+  for (; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') q = !q;
+    else if (ch === ":" && !q) break;
+  }
+  const head = line.slice(0, i);
+  const value = line.slice(i + 1);
+  const parts = head.match(/(?:[^;"]|"[^"]*")+/g) || [head];
+  const params = {};
+  for (const p of parts.slice(1)) {
+    const eq = p.indexOf("=");
+    if (eq > 0) params[p.slice(0, eq).toUpperCase()] = p.slice(eq + 1).replace(/^"|"$/g, "");
+  }
+  return { name: (parts[0] || "").toUpperCase(), params, value };
+}
+
+// "20261130T093000Z" / "20261130T093000" (+TZID) / "20261130" → { civil, zone, allDay }
+function calDate(value, params, defZone) {
+  const m = String(value || "").trim().match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?$/);
+  if (!m) return null;
+  const civil = Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+  if (!m[4] || (params && params.VALUE === "DATE")) return { civil: Date.UTC(+m[1], +m[2] - 1, +m[3]), zone: null, allDay: true };
+  if (m[7]) return { civil, zone: "utc", allDay: false };
+  const zone = params && params.TZID ? calZone(params.TZID) : defZone;
+  return { civil, zone: zone || null, allDay: false };
+}
+
+// "P1D", "PT1H30M", "-PT15M", "P2W" → ms
+function calDuration(v) {
+  const m = String(v || "").match(/^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
+  if (!m) return null;
+  const ms = ((+(m[2] || 0) * 7 + +(m[3] || 0)) * 24 * 3600 + +(m[4] || 0) * 3600 + +(m[5] || 0) * 60 + +(m[6] || 0)) * 1000;
+  return m[1] === "-" ? -ms : ms;
+}
+
+function calRule(v) {
+  const r = {};
+  for (const part of String(v || "").split(";")) {
+    const eq = part.indexOf("=");
+    if (eq > 0) r[part.slice(0, eq).toUpperCase()] = part.slice(eq + 1);
+  }
+  if (!r.FREQ) return null;
+  const nums = (s) => (s ? s.split(",").map(Number).filter((n) => Number.isFinite(n) && n !== 0) : null);
+  return {
+    freq: r.FREQ.toUpperCase(),
+    interval: Math.max(1, parseInt(r.INTERVAL, 10) || 1),
+    count: r.COUNT ? parseInt(r.COUNT, 10) : null,
+    until: r.UNTIL || null,
+    byday: r.BYDAY ? r.BYDAY.split(",").map((s) => {
+      const mm = s.trim().toUpperCase().match(/^([+-]?\d+)?(SU|MO|TU|WE|TH|FR|SA)$/);
+      return mm ? { n: mm[1] ? parseInt(mm[1], 10) : 0, wd: CAL_WD[mm[2]] } : null;
+    }).filter(Boolean) : null,
+    bymonthday: nums(r.BYMONTHDAY),
+    bymonth: nums(r.BYMONTH),
+    bysetpos: nums(r.BYSETPOS),
+    wkst: CAL_WD[(r.WKST || "MO").toUpperCase()] ?? 1,
+  };
+}
+
+// Parse an .ics file → { name, color, events: [...] }. Only what the sidebar needs is kept.
+function parseIcs(text) {
+  const lines = String(text || "").replace(/\r\n|\r/g, "\n").replace(/\n[ \t]/g, "").split("\n");
+  const cal = { name: "", color: "", zone: null, events: [] };
+  const stack = [];
+  let ev = null;
+  for (const raw of lines) {
+    if (!raw) continue;
+    const l = calLine(raw);
+    if (l.name === "BEGIN") {
+      stack.push(l.value.toUpperCase());
+      if (l.value.toUpperCase() === "VEVENT") ev = { props: [] };
+      continue;
+    }
+    if (l.name === "END") {
+      const what = stack.pop();
+      if (what === "VEVENT" && ev) { cal.events.push(ev); ev = null; }
+      continue;
+    }
+    const where = stack[stack.length - 1];
+    if (where === "VCALENDAR") {
+      if (l.name === "X-WR-CALNAME") cal.name = calUnescape(l.value).trim();
+      else if (l.name === "X-APPLE-CALENDAR-COLOR" || l.name === "COLOR") cal.color = cal.color || l.value.trim();
+      else if (l.name === "X-WR-TIMEZONE") cal.zone = calZone(l.value);
+    } else if (where === "VEVENT" && ev) ev.props.push(l);
+  }
+  cal.color = calColor(cal.color);
+  cal.events = cal.events.map((e) => calEvent(e.props, cal.zone)).filter(Boolean);
+  return cal;
+}
+
+// "#FF2968FF" → "#ff2968"; anything else that isn't a hex color → ""
+function calColor(c) {
+  const m = String(c || "").trim().match(/^#?([0-9a-f]{6})(?:[0-9a-f]{2})?$/i);
+  return m ? "#" + m[1].toLowerCase() : "";
+}
+
+function calEvent(props, defZone) {
+  const one = (n) => props.find((p) => p.name === n);
+  const st = one("DTSTART");
+  if (!st) return null;
+  const start = calDate(st.value, st.params, defZone);
+  if (!start) return null;
+  const status = (one("STATUS") || {}).value || "";
+  const e = {
+    uid: ((one("UID") || {}).value || "").trim(),
+    title: calUnescape((one("SUMMARY") || {}).value).trim(),
+    location: calUnescape((one("LOCATION") || {}).value).trim(),
+    notes: calUnescape((one("DESCRIPTION") || {}).value).trim(),
+    link: ((one("URL") || {}).value || "").trim(),
+    cancelled: /CANCELLED/i.test(status),
+    start,
+    rrule: null,
+    exdates: new Set(),
+    rdates: [],
+    rid: null,
+  };
+  const en = one("DTEND");
+  const du = one("DURATION");
+  const end = en ? calDate(en.value, en.params, defZone) : null;
+  if (start.allDay) {
+    e.days = end ? Math.max(1, Math.round((end.civil - start.civil) / CAL_DAY)) : du ? Math.max(1, Math.round(calDuration(du.value) / CAL_DAY)) : 1;
+  } else {
+    e.dur = end ? calInstant(end.civil, end.zone) - calInstant(start.civil, start.zone) : du ? calDuration(du.value) || 0 : 0;
+    if (!(e.dur >= 0)) e.dur = 0;
+  }
+  const rr = one("RRULE");
+  if (rr) e.rrule = calRule(rr.value);
+  for (const p of props) {
+    if (p.name !== "EXDATE" && p.name !== "RDATE") continue;
+    for (const v of p.value.split(",")) {
+      const d = calDate(v, p.params, defZone);
+      if (!d) continue;
+      if (p.name === "EXDATE") e.exdates.add(d.allDay ? d.civil : calInstant(d.civil, d.zone));
+      else e.rdates.push(d.allDay ? d.civil : calCivil(calInstant(d.civil, d.zone), start.zone));
+    }
+  }
+  const rid = one("RECURRENCE-ID");
+  if (rid) {
+    const d = calDate(rid.value, rid.params, defZone);
+    if (d) e.rid = d.allDay ? d.civil : calInstant(d.civil, d.zone);
+  }
+  return e;
+}
+
+function calDaysIn(y, m) { return new Date(Date.UTC(y, m + 1, 0)).getUTCDate(); }
+
+// the days of month m (0-based) of year y that a MONTHLY/YEARLY rule picks
+function calMonthDays(y, m, r, defDay) {
+  const dim = calDaysIn(y, m);
+  let days = null;
+  if (r.bymonthday) days = r.bymonthday.map((n) => (n > 0 ? n : dim + 1 + n)).filter((n) => n >= 1 && n <= dim);
+  if (r.byday) {
+    const first = new Date(Date.UTC(y, m, 1)).getUTCDay();
+    const picked = [];
+    for (const { n, wd } of r.byday) {
+      const all = [];
+      for (let d = 1 + ((wd - first + 7) % 7); d <= dim; d += 7) all.push(d);
+      if (!n) picked.push(...all);
+      else {
+        const d = n > 0 ? all[n - 1] : all[all.length + n];
+        if (d) picked.push(d);
+      }
+    }
+    days = days ? days.filter((d) => picked.includes(d)) : picked;
+  }
+  if (!days) days = defDay <= dim ? [defDay] : [];
+  return [...new Set(days)].sort((a, b) => a - b);
+}
+
+function calSetPos(list, pos) {
+  if (!pos) return list;
+  const out = [];
+  for (const p of pos) {
+    const v = p > 0 ? list[p - 1] : list[list.length + p];
+    if (v !== undefined) out.push(v);
+  }
+  return [...new Set(out)].sort((a, b) => a - b);
+}
+
+// Every start (as a civil time) of a recurring event, in order, until emit returns false.
+function calRecur(r, dt, emit) {
+  const d0 = new Date(dt);
+  const y0 = d0.getUTCFullYear(), m0 = d0.getUTCMonth(), day0 = d0.getUTCDate(), wd0 = d0.getUTCDay();
+  const tod = dt - Date.UTC(y0, m0, day0);
+  const inMonth = (t) => !r.bymonth || r.bymonth.includes(new Date(t).getUTCMonth() + 1);
+  const LIMIT = 20000; // periods; a daily event from 1970 is ~20k days
+  const plainDays = r.byday ? r.byday.map((b) => b.wd) : null;
+  for (let k = 0; k < LIMIT; k++) {
+    let starts = [];
+    if (r.freq === "DAILY") {
+      const t = Date.UTC(y0, m0, day0 + k * r.interval);
+      const dd = new Date(t);
+      if (inMonth(t) && (!plainDays || plainDays.includes(dd.getUTCDay())) && (!r.bymonthday || r.bymonthday.some((n) => (n > 0 ? n : calDaysIn(dd.getUTCFullYear(), dd.getUTCMonth()) + 1 + n) === dd.getUTCDate()))) starts.push(t);
+    } else if (r.freq === "WEEKLY") {
+      const ws = Date.UTC(y0, m0, day0 - ((wd0 - r.wkst + 7) % 7) + k * r.interval * 7);
+      const wds = plainDays || [wd0];
+      for (const wd of wds) starts.push(ws + ((wd - r.wkst + 7) % 7) * CAL_DAY);
+      starts = starts.filter(inMonth).sort((a, b) => a - b);
+      starts = calSetPos(starts, r.bysetpos);
+    } else if (r.freq === "MONTHLY") {
+      const mi = m0 + k * r.interval;
+      const y = y0 + Math.floor(mi / 12), m = ((mi % 12) + 12) % 12;
+      if (!r.bymonth || r.bymonth.includes(m + 1)) {
+        starts = calSetPos(calMonthDays(y, m, r, day0), r.bysetpos).map((d) => Date.UTC(y, m, d));
+      }
+    } else if (r.freq === "YEARLY") {
+      const y = y0 + k * r.interval;
+      const months = r.bymonth ? r.bymonth.map((n) => n - 1).sort((a, b) => a - b) : [m0];
+      for (const m of months) for (const d of calMonthDays(y, m, r, day0)) starts.push(Date.UTC(y, m, d));
+      starts = calSetPos(starts, r.bysetpos);
+    } else {
+      return; // HOURLY and finer: only the first occurrence is shown
+    }
+    for (const s of starts) if (emit(s + tod) === false) return;
+  }
+}
+
+// The occurrences of one parsed event that overlap [from, to) (real instants), as
+// { start, end, allDay } with all-day ones at local midnight.
+function calOccurrences(e, from, to, overridden) {
+  const out = [];
+  const zone = e.start.zone;
+  const add = (civil) => {
+    let start, end;
+    if (e.start.allDay) {
+      if (e.exdates.has(civil) || (overridden && overridden.has(civil))) return;
+      start = calInstant(civil, null);
+      end = calInstant(civil + e.days * CAL_DAY, null);
+    } else {
+      start = calInstant(civil, zone);
+      if (e.exdates.has(start) || (overridden && overridden.has(start))) return;
+      end = start + e.dur;
+    }
+    if (start < to && (end > from || (end === start && start >= from))) out.push({ start, end, allDay: e.start.allDay });
+  };
+  const dt = e.start.civil;
+  if (!e.rrule) {
+    add(dt);
+  } else {
+    const r = e.rrule;
+    let until = null;
+    if (r.until) {
+      const u = calDate(r.until, null, zone);
+      if (u) until = u.allDay ? calInstant(u.civil + CAL_DAY - 1000, e.start.allDay ? null : zone) : calInstant(u.civil, u.zone);
+    }
+    let n = 0;
+    const instOf = (c) => (e.start.allDay ? calInstant(c, null) : calInstant(c, zone));
+    add(dt);
+    n++;
+    if (!(r.count && n >= r.count)) {
+      calRecur(r, dt, (c) => {
+        if (c <= dt) return true;
+        const inst = instOf(c);
+        if ((until !== null && inst > until) || inst >= to) return false;
+        add(c);
+        n++;
+        return !(r.count && n >= r.count);
+      });
+    }
+  }
+  for (const rd of e.rdates) add(typeof rd === "number" ? rd : rd.civil);
+  return out;
+}
+
+// all occurrences in a parsed calendar overlapping [from, to), with moved/edited single
+// occurrences (RECURRENCE-ID) replacing the ones they override
+function calExpand(cal, from, to) {
+  const overrides = new Map(); // uid → Set of overridden starts
+  for (const e of cal.events) {
+    if (e.rid === null || !e.uid) continue;
+    if (!overrides.has(e.uid)) overrides.set(e.uid, new Set());
+    overrides.get(e.uid).add(e.rid);
+  }
+  const out = [];
+  for (const e of cal.events) {
+    if (e.cancelled) continue;
+    const occ = calOccurrences(e, from, to, e.rid === null ? overrides.get(e.uid) : null);
+    for (const o of occ) out.push({ title: e.title || "Untitled", start: o.start, end: o.end, allDay: o.allDay, location: e.location, notes: e.notes, link: e.link });
+  }
+  out.sort((a, b) => a.start - b.start);
+  return out;
+}
+
+// an expanded event, in the short form kept in the local cache
+function calCompact(e) {
+  const o = { t: e.title, s: e.start, e: e.end };
+  if (e.allDay) o.a = 1;
+  if (e.location) o.l = e.location.slice(0, 300);
+  if (e.notes) o.n = e.notes.slice(0, 1500);
+  if (e.link) o.u = e.link.slice(0, 500);
+  return o;
+}
+
+function calHttpUrl(url) { return String(url || "").trim().replace(/^webcals?:\/\//i, "https://"); }
+function calDayStart(t) { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+function calTime(t) { return new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
+function calDayLabel(day) {
+  const today = calDayStart(Date.now());
+  if (day === today) return "Today";
+  if (day === calDayStart(today + CAL_DAY * 1.5)) return "Tomorrow";
+  return new Date(day).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+}
+function calRange(ev) {
+  const sameDay = calDayStart(ev.start) === calDayStart(ev.end - 1);
+  const date = (t, long) => new Date(t).toLocaleDateString([], long ? { weekday: "long", month: "long", day: "numeric" } : { weekday: "short", month: "short", day: "numeric" });
+  if (ev.allDay) return sameDay ? `${date(ev.start, true)} · All day` : `${date(ev.start)} – ${date(ev.end - 1)} · All day`;
+  if (ev.end <= ev.start) return `${date(ev.start, true)} · ${calTime(ev.start)}`;
+  if (sameDay) return `${date(ev.start, true)} · ${calTime(ev.start)} – ${calTime(ev.end)}`;
+  return `${date(ev.start)} ${calTime(ev.start)} – ${date(ev.end)} ${calTime(ev.end)}`;
+}
+
+// ----- private iCloud calendars over CalDAV (Apple ID + app-specific password) -----
+// No calendar has to be made public. The Apple ID (an email) is in data.json so every device knows
+// the account; the app-specific password is never written to data.json: it goes in Obsidian's
+// keychain on each device (app.secretStorage, Obsidian 1.11.4+), or this device's local storage on
+// older versions, so it is not synced and has to be entered once per device.
+const CAL_SECRET = "nk-icloud-app-password";
+const CAL_ICLOUD = "https://caldav.icloud.com/";
+const DAV = "DAV:";
+const CALDAV_NS = "urn:ietf:params:xml:ns:caldav";
+const APPLE_NS = "http://apple.com/ns/ical/";
+
+function calBasic(user, pass) {
+  const s = `${user}:${pass}`;
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return "Basic " + btoa(bin);
+}
+
+function calUtcStamp(t) { return new Date(t).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, ""); }
+
+function davText(el, ns, name) {
+  const x = el.getElementsByTagNameNS(ns, name)[0];
+  return x ? (x.textContent || "").trim() : "";
+}
+
+// one PROPFIND/REPORT → the <response> elements with their href and the props of the 200 propstat
+async function davRequest(method, url, auth, depth, body) {
+  const res = await obsidian.requestUrl({
+    url, method, body, throw: false,
+    contentType: "application/xml; charset=utf-8",
+    headers: { Authorization: auth, Depth: String(depth) },
+  });
+  if (res.status === 401 || res.status === 403) throw new Error("Apple did not accept the Apple ID and app-specific password. Check both, or make a new app-specific password.");
+  if (res.status >= 400) throw new Error(`iCloud answered ${res.status} to ${method}.`);
+  const doc = new DOMParser().parseFromString(res.text || "", "application/xml");
+  const out = [];
+  for (const r of Array.from(doc.getElementsByTagNameNS(DAV, "response"))) {
+    const hrefEl = r.getElementsByTagNameNS(DAV, "href")[0];
+    if (!hrefEl) continue;
+    const ok = Array.from(r.getElementsByTagNameNS(DAV, "propstat")).filter((ps) => /\s200\s/.test(davText(ps, DAV, "status") + " ") || !davText(ps, DAV, "status"));
+    const prop = ok.length ? ok[0].getElementsByTagNameNS(DAV, "prop")[0] : r;
+    out.push({ href: new URL(hrefEl.textContent.trim(), url).toString(), prop: prop || r });
+  }
+  return out;
+}
+
+// the account's calendars that hold events: [{ url, name, color }]
+async function icloudCalendars(appleId, password) {
+  const auth = calBasic(appleId, password);
+  const p1 = await davRequest("PROPFIND", CAL_ICLOUD, auth, 0,
+    `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:current-user-principal/></d:prop></d:propfind>`);
+  const pEl = p1.length && p1[0].prop.getElementsByTagNameNS(DAV, "current-user-principal")[0];
+  const principalHref = pEl && davText(pEl, DAV, "href");
+  if (!principalHref) throw new Error("iCloud did not return your account. Check the Apple ID.");
+  const principal = new URL(principalHref, CAL_ICLOUD).toString();
+  const p2 = await davRequest("PROPFIND", principal, auth, 0,
+    `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-home-set/></d:prop></d:propfind>`);
+  const hEl = p2.length && p2[0].prop.getElementsByTagNameNS(CALDAV_NS, "calendar-home-set")[0];
+  const homeHref = hEl && davText(hEl, DAV, "href");
+  if (!homeHref) throw new Error("iCloud did not return your calendars.");
+  const home = new URL(homeHref, principal).toString();
+  const p3 = await davRequest("PROPFIND", home, auth, 1,
+    `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:a="http://apple.com/ns/ical/"><d:prop><d:displayname/><d:resourcetype/><a:calendar-color/><a:calendar-order/><c:supported-calendar-component-set/></d:prop></d:propfind>`);
+  const cals = [];
+  for (const r of p3) {
+    const rt = r.prop.getElementsByTagNameNS(DAV, "resourcetype")[0];
+    if (!rt || !rt.getElementsByTagNameNS(CALDAV_NS, "calendar").length) continue;
+    const comps = Array.from(r.prop.getElementsByTagNameNS(CALDAV_NS, "comp")).map((c) => (c.getAttribute("name") || "").toUpperCase());
+    if (comps.length && !comps.includes("VEVENT")) continue; // Reminders lists
+    cals.push({ url: r.href, name: davText(r.prop, DAV, "displayname") || "Calendar", color: calColor(davText(r.prop, APPLE_NS, "calendar-color")), order: Number(davText(r.prop, APPLE_NS, "calendar-order")) || 0 });
+  }
+  cals.sort((a, b) => a.order - b.order);
+  return cals;
+}
+
+// the events of one CalDAV calendar overlapping [from, to), already expanded
+async function caldavEvents(url, appleId, password, from, to) {
+  const body = `<?xml version="1.0" encoding="utf-8"?><c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range start="${calUtcStamp(from)}" end="${calUtcStamp(to)}"/></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
+  const rows = await davRequest("REPORT", url, calBasic(appleId, password), 1, body);
+  const merged = { events: [] };
+  for (const r of rows) {
+    const data = davText(r.prop, CALDAV_NS, "calendar-data");
+    if (data) merged.events.push(...parseIcs(data).events);
+  }
+  return calExpand(merged, from, to);
+}
+
+class CalendarFeeds {
+  constructor(nav) {
+    this.nav = nav;
+    this.app = nav.app;
+    this.plugin = nav.plugin;
+    this.cache = null;
+    this.busy = null;
+  }
+
+  load() {
+    // once a minute: fetch feeds that are older than CAL_REFRESH_MS, and redraw the lists so
+    // events that ended drop off and "Today" moves on at midnight
+    this.plugin.registerInterval(window.setInterval(() => {
+      if (this.count() <= 0 || !this.calendars().length) return;
+      this.refresh(false);
+      this.nav.eachView((v) => v.fillEvents && v.fillEvents());
+    }, 60 * 1000));
+  }
+
+  count() {
+    const n = Number(this.nav.conf().eventCount);
+    return Number.isFinite(n) && n >= 0 ? Math.min(CAL_MAX, Math.floor(n)) : CAL_DEFAULT;
+  }
+
+  calendars() {
+    const c = this.nav.conf();
+    if (!Array.isArray(c.calendars)) c.calendars = [];
+    return c.calendars.filter((x) => x && typeof x.url === "string" && x.url.trim());
+  }
+
+  loadCache() {
+    if (this.cache) return this.cache;
+    let v = null;
+    try {
+      const a = this.app;
+      const raw = typeof a.loadLocalStorage === "function" ? a.loadLocalStorage(CAL_CACHE) : window.localStorage.getItem(CAL_CACHE + ":" + a.vault.getName());
+      v = typeof raw === "string" ? JSON.parse(raw) : raw;
+    } catch (e) {}
+    this.cache = v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    return this.cache;
+  }
+
+  saveCache() {
+    const keep = new Set(this.calendars().map((x) => calHttpUrl(x.url)));
+    for (const k of Object.keys(this.cache || {})) if (!keep.has(k)) delete this.cache[k];
+    try {
+      const a = this.app;
+      const raw = JSON.stringify(this.cache || {});
+      if (typeof a.saveLocalStorage === "function") a.saveLocalStorage(CAL_CACHE, raw);
+      else window.localStorage.setItem(CAL_CACHE + ":" + a.vault.getName(), raw);
+    } catch (e) {}
+  }
+
+  entry(cal) { return this.loadCache()[calHttpUrl(cal.url)] || null; }
+
+  // what a calendar is called and its color: your own choice in settings, else the feed's
+  name(cal) { const e = this.entry(cal); return (cal.name || "").trim() || cal.appleName || (e && e.name) || "Calendar"; }
+  color(cal) {
+    const e = this.entry(cal);
+    const i = Math.max(0, this.calendars().indexOf(cal));
+    return calColor(cal.color) || calColor(cal.appleColor) || (e && e.color) || CAL_COLORS[i % CAL_COLORS.length];
+  }
+
+  // ----- iCloud account -----
+  appleId() { const a = this.nav.conf().icloud; return (a && a.appleId) || ""; }
+
+  password() {
+    const a = this.app;
+    try { if (a.secretStorage && typeof a.secretStorage.getSecret === "function") return a.secretStorage.getSecret(CAL_SECRET) || ""; } catch (e) {}
+    try { return (typeof a.loadLocalStorage === "function" ? a.loadLocalStorage(CAL_SECRET) : "") || ""; } catch (e) { return ""; }
+  }
+
+  setPassword(v) {
+    const a = this.app;
+    v = String(v || "").replace(/\s+/g, "");
+    try {
+      if (a.secretStorage && typeof a.secretStorage.setSecret === "function") { a.secretStorage.setSecret(CAL_SECRET, v); return "keychain"; }
+    } catch (e) {}
+    try { a.saveLocalStorage(CAL_SECRET, v || null); } catch (e) {}
+    return "local";
+  }
+
+  // an iCloud calendar on a device that has no password yet
+  needsPassword() {
+    return this.calendars().some((c) => c.kind === "icloud" && !c.off) && !!this.appleId() && !this.password();
+  }
+
+  // ask iCloud for the account's calendars and add or update them in the list (new ones are shown)
+  async connect(appleId, password) {
+    const found = await icloudCalendars(appleId, password);
+    const c = this.nav.conf();
+    if (!Array.isArray(c.calendars)) c.calendars = [];
+    const seen = new Set();
+    for (const f of found) {
+      seen.add(f.url);
+      let cal = c.calendars.find((x) => x.kind === "icloud" && x.url === f.url);
+      if (!cal) { cal = { kind: "icloud", url: f.url }; c.calendars.push(cal); }
+      cal.appleName = f.name;
+      if (f.color) cal.appleColor = f.color;
+    }
+    c.calendars = c.calendars.filter((x) => x.kind !== "icloud" || seen.has(x.url));
+    c.icloud = { appleId };
+    await this.plugin.saveData(this.plugin.settings);
+    return found.length;
+  }
+
+  stale(cal) {
+    if (cal.kind === "icloud" && !this.password()) return false;
+    const e = this.entry(cal);
+    return !e || !e.fetched || Date.now() - e.fetched > CAL_REFRESH_MS || Date.now() + (CAL_HORIZON_DAYS - 7) * CAL_DAY > (e.to || 0);
+  }
+
+  // fetch the calendars that are due (all of them when force); one run at a time
+  refresh(force) {
+    if (this.busy) return this.busy;
+    const due = this.calendars().filter((c) => force || this.stale(c));
+    if (!due.length) return Promise.resolve();
+    this.busy = (async () => {
+      for (const cal of due) await this.fetchOne(cal);
+      this.saveCache();
+    })().finally(() => {
+      this.busy = null;
+      this.nav.eachView((v) => v.fillEvents && v.fillEvents());
+    });
+    return this.busy;
+  }
+
+  async fetchOne(cal) {
+    const url = calHttpUrl(cal.url);
+    const cache = this.loadCache();
+    const old = cache[url];
+    const now = Date.now();
+    try {
+      if (cal.kind === "icloud") {
+        const pw = this.password();
+        if (!pw || !this.appleId()) throw new Error("Enter your app-specific password on this device (Settings → Notion-style Kanban → iCloud).");
+        const from = calDayStart(now) - CAL_DAY;
+        const to = now + CAL_HORIZON_DAYS * CAL_DAY;
+        const events = (await caldavEvents(url, this.appleId(), pw, from, to)).map(calCompact);
+        cache[url] = { fetched: now, to, events };
+        return;
+      }
+      const res = await obsidian.requestUrl({ url, method: "GET", throw: false, headers: { Accept: "text/calendar, */*" } });
+      if (res.status >= 400) throw new Error(res.status === 404 ? "The link was not found (404). Is the calendar still shared as a public calendar?" : `The calendar server answered ${res.status}.`);
+      const text = res.text || "";
+      if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error("That link did not return a calendar (.ics) file.");
+      const parsed = parseIcs(text);
+      const from = calDayStart(now) - CAL_DAY;
+      const to = now + CAL_HORIZON_DAYS * CAL_DAY;
+      const events = calExpand(parsed, from, to).map(calCompact);
+      cache[url] = { fetched: now, to, name: parsed.name, color: parsed.color, events };
+    } catch (e) {
+      // keep the last good events; try again at the next refresh
+      // (`to` is pushed out so the next try waits for the usual CAL_REFRESH_MS)
+      cache[url] = Object.assign({ events: [] }, old || {}, { fetched: now, to: now + CAL_HORIZON_DAYS * CAL_DAY, error: (e && e.message) || String(e) });
+    }
+  }
+
+  // the next `limit` events (or all within `days`), soonest first, that have not ended yet
+  upcoming(limit, days) {
+    const now = Date.now();
+    const until = days ? calDayStart(now) + (days + 1) * CAL_DAY : Infinity;
+    const out = [];
+    for (const cal of this.calendars()) {
+      if (cal.off) continue;
+      const e = this.entry(cal);
+      if (!e || !Array.isArray(e.events)) continue;
+      const info = { name: this.name(cal), color: this.color(cal) };
+      for (const x of e.events) {
+        const end = x.e > x.s ? x.e : x.s + 1;
+        if (end <= now || x.s >= until) continue;
+        out.push({ title: x.t || "Untitled", start: x.s, end: x.e, allDay: !!x.a, location: x.l || "", notes: x.n || "", link: x.u || "", cal: info });
+      }
+    }
+    out.sort((a, b) => a.start - b.start || (b.allDay ? 1 : 0) - (a.allDay ? 1 : 0) || a.title.localeCompare(b.title));
+    if (!limit || out.length <= limit) return out;
+    // the limit is a target: the last day shown is always shown in full
+    const today = calDayStart(now);
+    const dayOf = (ev) => Math.max(calDayStart(ev.start), today);
+    const lastDay = dayOf(out[limit - 1]);
+    let n = limit;
+    while (n < out.length && dayOf(out[n]) === lastDay) n++;
+    return out.slice(0, n);
+  }
+
+  // "none" (no calendars), "loading" (first fetch), "error" (nothing could be read), "ok"
+  state() {
+    const pw = !!this.password();
+    const cals = this.calendars().filter((c) => !c.off && (c.kind !== "icloud" || pw));
+    if (!cals.length) return this.needsPassword() ? "password" : "none";
+    const entries = cals.map((c) => this.entry(c));
+    if (entries.some((e) => e && !e.error)) return "ok";
+    if (entries.every((e) => e && e.error)) return "error";
+    return "loading";
+  }
+
+  firstError() {
+    for (const c of this.calendars()) {
+      const e = this.entry(c);
+      if (e && e.error) return `${this.name(c)}: ${e.error}`;
+    }
+    return "";
+  }
+
+  // shared by the sidebar section and the "View all" window: day headers, then one row per event
+  renderList(parent, events) {
+    let lastDay = null;
+    const today = calDayStart(Date.now());
+    const now = Date.now();
+    for (const ev of events) {
+      const day = Math.max(calDayStart(ev.start), today);
+      if (day !== lastDay) {
+        parent.createDiv({ cls: "nk-sb-day" + (lastDay === null ? " is-first" : ""), text: calDayLabel(day) });
+        lastDay = day;
+      }
+      const row = parent.createDiv({ cls: "nk-sb-row nk-sb-event", attr: { "aria-label": `${ev.title}\n${calRange(ev)}${ev.cal.name ? "\n" + ev.cal.name : ""}`, "data-tooltip-position": "right" } });
+      const sq = row.createSpan({ cls: "nk-sb-icon" }).createSpan({ cls: "nk-sb-cal-square" });
+      sq.style.backgroundColor = ev.cal.color;
+      row.createSpan({ cls: "nk-sb-name", text: ev.title });
+      const now_ = !ev.allDay && ev.start <= now;
+      row.createSpan({ cls: "nk-sb-event-time" + (now_ ? " is-now" : ""), text: ev.allDay ? "All day" : now_ ? "Now" : calTime(ev.start) });
+      row.onclick = () => new CalEventModal(this.app, ev).open();
+    }
+  }
+
+  openSettings() {
+    try {
+      this.app.setting.open();
+      this.app.setting.openTabById(this.plugin.manifest.id);
+    } catch (e) {
+      new obsidian.Notice("Open Settings → Notion-style Kanban → Upcoming events to add a calendar.");
+    }
+  }
+}
+
+class CalEventModal extends obsidian.Modal {
+  constructor(app, ev) {
+    super(app);
+    this.ev = ev;
+  }
+
+  onOpen() {
+    const ev = this.ev;
+    const { contentEl } = this;
+    this.modalEl.addClass("nk-cal-modal");
+    contentEl.createEl("h3", { cls: "nk-cal-title", text: ev.title });
+    const cal = contentEl.createDiv({ cls: "nk-cal-line nk-cal-calendar" });
+    cal.createSpan({ cls: "nk-sb-cal-square" }).style.backgroundColor = ev.cal.color;
+    cal.createSpan({ text: ev.cal.name });
+    this.line("clock", calRange(ev));
+    if (ev.location) this.line("map-pin", ev.location);
+    if (ev.link) {
+      const l = this.line("link", "");
+      l.lastChild.createEl("a", { text: ev.link, href: ev.link });
+    }
+    if (ev.notes) contentEl.createDiv({ cls: "nk-cal-notes", text: ev.notes });
+    const apple = obsidian.Platform.isMacOS || obsidian.Platform.isIosApp;
+    const btns = contentEl.createDiv({ cls: "modal-button-container" });
+    const open = btns.createEl("button", { text: apple ? "Open in Calendar" : "Open iCloud Calendar" });
+    open.onclick = () => {
+      // calshow: takes seconds since 2001-01-01 and opens Apple Calendar on that day
+      const url = apple ? `calshow:${Math.floor((this.ev.start - Date.UTC(2001, 0, 1)) / 1000)}` : "https://www.icloud.com/calendar/";
+      window.open(url);
+      this.close();
+    };
+    btns.createEl("button", { cls: "mod-cta", text: "Close" }).onclick = () => this.close();
+  }
+
+  line(icon, text) {
+    const el = this.contentEl.createDiv({ cls: "nk-cal-line" });
+    setIconSafe(el.createSpan({ cls: "nk-cal-line-icon" }), [icon]);
+    el.createSpan({ text });
+    return el;
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
+class CalAllModal extends obsidian.Modal {
+  constructor(app, feeds) {
+    super(app);
+    this.feeds = feeds;
+  }
+
+  onOpen() {
+    this.modalEl.addClass("nk-cal-all");
+    this.titleEl.setText("Upcoming events");
+    this.draw();
+  }
+
+  draw() {
+    const { contentEl } = this;
+    contentEl.empty();
+    const events = this.feeds.upcoming(0, CAL_ALL_DAYS);
+    const box = contentEl.createDiv({ cls: "nk-sb nk-cal-all-list" });
+    if (events.length) this.feeds.renderList(box, events);
+    else box.createDiv({ cls: "nk-sb-empty", text: `No events in the next ${CAL_ALL_DAYS} days` });
+    const foot = contentEl.createDiv({ cls: "nk-cal-foot" });
+    const times = this.feeds.calendars().map((c) => (this.feeds.entry(c) || {}).fetched).filter(Boolean);
+    foot.createSpan({ text: times.length ? `Updated ${new Date(Math.min(...times)).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "" });
+    const err = this.feeds.firstError();
+    if (err) foot.createSpan({ cls: "nk-cal-error", text: " · " + err });
+    const btn = foot.createEl("button", { text: "Refresh" });
+    btn.onclick = async () => {
+      btn.disabled = true;
+      btn.setText("Refreshing…");
+      await this.feeds.refresh(true);
+      this.draw();
+    };
+  }
+
+  onClose() { this.contentEl.empty(); }
+}
+
 class SidebarView extends obsidian.ItemView {
   constructor(leaf, nav) {
     super(leaf);
@@ -8279,6 +9232,13 @@ class SidebarView extends obsidian.ItemView {
     const rootNode = { key: c.root || "", kind: "folder", folder: root };
     await this.section(box, "private", root.isRoot() ? this.app.vault.getName() : "Private", await nav.children(rootNode), rootNode);
     if (nav.recentCount() > 0) await this.section(box, "recents", "Recents", nav.recentNodes(), null, { flat: true, empty: "No recent pages yet" });
+    this.eventsList = null;
+    if (nav.cal.count() > 0) {
+      await this.section(box, "events", "Upcoming events", [], null, {
+        fill: (list) => { this.eventsList = list; this.fillEvents(); },
+        tool: { icon: "refresh-cw", label: "Refresh calendars", onClick: () => nav.cal.refresh(true) },
+      });
+    }
 
     if (id !== this.renderId) return; // a newer render started meanwhile
     const scroll = this.contentEl.scrollTop;
@@ -8286,6 +9246,41 @@ class SidebarView extends obsidian.ItemView {
     this.contentEl.appendChild(box);
     this.contentEl.scrollTop = scroll;
     this.markActive();
+  }
+
+  // the Upcoming events list; redrawn on its own (every minute and after each fetch)
+  fillEvents() {
+    const list = this.eventsList;
+    if (!list) return;
+    const feeds = this.nav.cal;
+    list.empty();
+    const state = feeds.state();
+    if (feeds.needsPassword()) {
+      const r = list.createDiv({ cls: "nk-sb-row nk-sb-event-more" });
+      setIconSafe(r.createSpan({ cls: "nk-sb-icon" }), ["key-round", "key", "lock"]);
+      r.createSpan({ cls: "nk-sb-name", text: "Sign in to iCloud on this device" });
+      r.onclick = () => feeds.openSettings();
+      if (state === "password") return;
+    }
+    if (state === "none") {
+      const r = list.createDiv({ cls: "nk-sb-row nk-sb-event-more" });
+      setIconSafe(r.createSpan({ cls: "nk-sb-icon" }), ["calendar-plus", "calendar", "plus"]);
+      r.createSpan({ cls: "nk-sb-name", text: "Connect a calendar" });
+      r.onclick = () => feeds.openSettings();
+      return;
+    }
+    feeds.refresh(false); // fetches only feeds that are due
+    const events = feeds.upcoming(feeds.count());
+    if (events.length) feeds.renderList(list, events);
+    else {
+      const text = state === "loading" ? "Loading…" : state === "error" ? "Couldn't load your calendar" : "No upcoming events";
+      const e = list.createDiv({ cls: "nk-sb-empty nk-sb-event-empty", text });
+      if (state === "error") e.setAttr("aria-label", feeds.firstError());
+    }
+    const more = list.createDiv({ cls: "nk-sb-row nk-sb-event-more" });
+    setIconSafe(more.createSpan({ cls: "nk-sb-icon" }), ["ellipsis", "more-horizontal"]);
+    more.createSpan({ cls: "nk-sb-name", text: "View all" });
+    more.onclick = () => new CalAllModal(this.app, feeds).open();
   }
 
   action(parent, icon, label, onClick) {
@@ -8304,6 +9299,11 @@ class SidebarView extends obsidian.ItemView {
     const head = sec.createDiv({ cls: "nk-sb-section-head" });
     head.createSpan({ cls: "nk-sb-section-label", text: label });
     const closed = c.closedSections.includes(id);
+    if (opts.tool) {
+      const tool = head.createSpan({ cls: "nk-sb-section-add", attr: { "aria-label": opts.tool.label } });
+      setIconSafe(tool, [opts.tool.icon]);
+      tool.onclick = (ev) => { ev.stopPropagation(); opts.tool.onClick(); };
+    }
     if (parentNode) {
       const add = head.createSpan({ cls: "nk-sb-section-add", attr: { "aria-label": "New page" } });
       setIconSafe(add, ["plus"]);
@@ -8317,6 +9317,7 @@ class SidebarView extends obsidian.ItemView {
     };
     if (closed) { sec.addClass("is-closed"); return; }
     const list = sec.createDiv({ cls: "nk-sb-list" });
+    if (opts.fill) return opts.fill(list);
     // favorites are their own list: they keep the order they were added in
     // Recents rows are flat: no chevron, no dragging (their order is the order you opened them in)
     for (const n of nodes) await this.row(list, n, 0, parentNode ? parentNode.key : null, opts.flat ? null : nodes, id, opts.flat);
