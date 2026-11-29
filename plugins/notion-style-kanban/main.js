@@ -1023,7 +1023,7 @@ class NotionTableView extends obsidian.BasesView {
       if (!p || byPath.has(p)) continue;
       const f = this.app.vault.getAbstractFileByPath(p);
       if (!(f instanceof obsidian.TFile) || !sameText(this.plugin.schemas.scopeOf(f) || "", db || "")) continue;
-      if (!ctx.has(p)) ctx.set(p, { file: f, ctx: true, getValue: () => null });
+      if (!ctx.has(p)) ctx.set(p, { file: f, ntContext: true, getValue: () => null });
       parentOf.set(e.file.path, p);
     }
     const kids = new Map();
@@ -1070,8 +1070,8 @@ class NotionTableView extends obsidian.BasesView {
       seen.add(path);
       const children = kids.get(path) || [];
       // context parents start open (a "!" entry remembers that you closed one)
-      const open = children.length > 0 && (e.ctx ? !ex.has("!" + path) : ex.has(path));
-      this.renderRow(body, e, order, { depth, hasKids: children.length > 0, open, ctx: !!e.ctx });
+      const open = children.length > 0 && (e.ntContext ? !ex.has("!" + path) : ex.has(path));
+      this.renderRow(body, e, order, { depth, hasKids: children.length > 0, open, ctx: !!e.ntContext });
       if (open) this.renderTree(body, children, kids, order, depth + 1, seen);
     }
   }
