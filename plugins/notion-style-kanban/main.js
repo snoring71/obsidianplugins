@@ -7791,6 +7791,7 @@ class SidebarNav {
     p.registerView(SIDEBAR_VIEW, (leaf) => new SidebarView(leaf, this));
     p.addRibbonIcon("panel-left", "Notion sidebar", () => this.reveal());
     p.addCommand({ id: "open-notion-sidebar", name: "Open Notion sidebar", callback: () => this.reveal() });
+    p.addCommand({ id: "notion-sidebar-root", name: "Choose the Notion sidebar's top folder", callback: () => this.chooseRoot() });
     p.registerEvent(this.app.vault.on("create", () => this.refreshSoon()));
     p.registerEvent(this.app.vault.on("delete", (f) => { this.forget(f.path); this.refreshSoon(); }));
     p.registerEvent(this.app.vault.on("rename", (f, old) => { this.moveKeys(old, f.path); this.refreshSoon(); }));
@@ -7840,7 +7841,11 @@ class SidebarNav {
     const c = s.sidebar;
     for (const k of ["order", "icons"]) if (!c[k] || typeof c[k] !== "object") c[k] = {};
     for (const k of ["expanded", "favorites", "closedSections"]) if (!Array.isArray(c[k])) c[k] = [];
-    if (c.root === undefined) c.root = this.app.vault.getAbstractFileByPath("Notion") instanceof obsidian.TFolder ? "Notion" : "";
+    // The top folder defaults to "Notion", the importer's output. It used to be decided while the
+    // plugin loaded, which on a freshly synced device could run before the Notion folder arrived and
+    // save "" (the whole vault): an unchosen "" now means "Notion" again. rootFolder() falls back to
+    // the whole vault when the folder isn't there. "Choose the Notion sidebar's top folder" sets rootChosen.
+    if (c.root === undefined || (c.root === "" && !c.rootChosen)) c.root = "Notion";
     if (!c.seeded) {
       c.seeded = true;
       const root = c.root ? c.root + "/" : "";
@@ -7872,6 +7877,29 @@ class SidebarNav {
     const c = this.conf();
     const f = c.root ? this.app.vault.getAbstractFileByPath(c.root) : this.app.vault.getRoot();
     return f instanceof obsidian.TFolder ? f : this.app.vault.getRoot();
+  }
+
+  // pick the folder whose contents are the sidebar's top level (or the whole vault)
+  chooseRoot() {
+    const nav = this;
+    const folders = this.app.vault.getAllLoadedFiles()
+      .filter((f) => f instanceof obsidian.TFolder && !f.isRoot() && !f.path.split("/").some((p) => p.startsWith(".")))
+      .sort((a, b) => a.path.localeCompare(b.path));
+    const items = [{ path: "", label: "Whole vault" }, ...folders.map((f) => ({ path: f.path, label: f.path }))];
+    class RootModal extends obsidian.FuzzySuggestModal {
+      getItems() { return items; }
+      getItemText(i) { return i.label; }
+      async onChooseItem(i) {
+        const c = nav.conf();
+        c.root = i.path;
+        c.rootChosen = true;
+        await nav.plugin.saveData(nav.plugin.settings);
+        nav.refreshViews();
+      }
+    }
+    const m = new RootModal(this.app);
+    m.setPlaceholder("Folder whose pages show at the top level of the Notion sidebar");
+    m.open();
   }
 
   listable(f) {
@@ -8192,6 +8220,8 @@ class SidebarView extends obsidian.ItemView {
     el.style.setProperty("--nk-depth", String(depth));
     const exKey = `${sectionId}|${n.key}`;
     const canExpand = nav.expandable(n);
+    // on desktop the chevron takes the icon's place on hover, like Notion, so there is no chevron column
+    if (canExpand) el.addClass("is-expandable");
     const open = canExpand && nav.isExpanded(exKey);
     const chev = el.createSpan({ cls: "nk-sb-chevron" + (canExpand ? "" : " is-leaf") });
     if (canExpand) setIconSafe(chev, [open ? "chevron-down" : "chevron-right"]);

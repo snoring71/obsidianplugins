@@ -11,6 +11,13 @@ it sits in the left drawer and closes itself after you open something.
 - **Favorites**: anything you starred. Star from a row's ⋯ menu, or right-click any note, base or
   folder in the file explorer and choose "Add to Favorites".
 - **Private**: everything under the root folder (`Notion` by default, the importer's output).
+  The pages inside it are the top level, the way Notion lists them, so the `Notion` folder itself has
+  no row. To list a different folder (or the whole vault, with `Templates` and loose files), run the
+  command **Choose the Notion sidebar's top folder**. Nothing on disk moves.
+
+Rows are laid out like Notion's: no chevron column, a small indent per level, and on desktop the
+chevron shows in place of the icon while you hover an expandable row. Phones and tablets have no
+hover, so there the chevron keeps a narrow column of its own.
 
 Each folder is read the way the Notion importer laid it out:
 
@@ -39,7 +46,8 @@ View icons are the ones set on the view tab bar. Everything else is in `data.jso
 
 | Key | What |
 | --- | --- |
-| `root` | the folder the Private section lists (`""` = whole vault) |
+| `root` | the folder the Private section lists (`""` = whole vault; only kept when `rootChosen` is set, otherwise it means `Notion`) |
+| `rootChosen` | set when the top folder was picked with "Choose the Notion sidebar's top folder" |
 | `order` | parent path → child paths, in the order you dragged them |
 | `expanded` | open rows, as `<section>\|<path>` |
 | `favorites` | starred paths (a page's or database's folder) |
