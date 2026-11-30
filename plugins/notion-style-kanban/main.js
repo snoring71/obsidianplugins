@@ -7366,6 +7366,7 @@ class RelationSections {
     this.refreshSoon = obsidian.debounce(() => this.refreshAll(), 60, true);
     this.adding = null; // { path, prop } while the inline "Add new" box is open
     this.activeTab = new Map(); // "<note path>\u0000<section property>" -> property of the tab shown
+    this.dragging = false; // a row is being dragged: don't re-render under it
   }
 
   // the section as currently shown: its own property, or the tab picked in its header
@@ -7427,7 +7428,7 @@ class RelationSections {
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
       const view = leaf.view;
       if (!view || !view.file || !view.containerEl) continue;
-      this.renderInView(view);
+      if (!this.dragging) this.renderInView(view);
       this.markLinkLists(view);
       if (this.observer) {
         view.containerEl.querySelectorAll(".markdown-preview-sizer, .cm-sizer, .mod-header, .metadata-properties").forEach((h) => this.observer.observe(h, { childList: true }));
@@ -7545,6 +7546,11 @@ class RelationSections {
 
   renderRow(list, file, sec, r) {
     const row = list.createDiv({ cls: "nk-rel-row" + (r.state === "done" ? " is-done" : "") });
+    row.nkRaw = r.raw;
+    // drag handle (Notion's six dots): drag to change the order, with a mouse or a finger
+    const grip = row.createSpan({ cls: "nk-rel-grip", attr: { "aria-label": "Drag to reorder" } });
+    setIconSafe(grip, ["grip-vertical", "more-vertical"]);
+    this.makeDraggable(grip, row, list, file, sec);
     const ic = row.createSpan({ cls: "nk-rel-icon" });
     if (sec.style === "tasks") {
       // the sub-task's own icon (e.g. the yellow "blocked" one from Notion), or a checkbox
@@ -7582,6 +7588,10 @@ class RelationSections {
         // the "Move to Completed Tasks" button, for this one sub-task
         m.addItem((i) => i.setTitle("Move to Completed Tasks").setIcon("square-check").onClick(() => this.plugin.noteButtons.completeSubtask(Object.assign({}, BUTTON_DEFAULTS), {}, r.file)));
       }
+      const rows = this.rowsOf(list);
+      const at = rows.indexOf(row);
+      if (at > 0) m.addItem((i) => i.setTitle("Move up").setIcon("arrow-up").onClick(() => this.moveRow(file, sec, list, row, at - 1)));
+      if (at >= 0 && at < rows.length - 1) m.addItem((i) => i.setTitle("Move down").setIcon("arrow-down").onClick(() => this.moveRow(file, sec, list, row, at + 1)));
       m.addItem((i) => i.setTitle(`Remove from ${sec.label || sec.property}`).setIcon("x").onClick(() => this.unlink(file, sec, r)));
       if (r.file) {
         m.addSeparator();
@@ -7592,6 +7602,101 @@ class RelationSections {
     };
     more.onclick = menu;
     row.oncontextmenu = menu;
+  }
+
+  // ----- reordering -----
+
+  rowsOf(list) {
+    return Array.from(list.children).filter((x) => x.classList.contains("nk-rel-row"));
+  }
+
+  makeDraggable(grip, row, list, file, sec) {
+    // the page's scrolling and Obsidian's swipe gestures must not take the finger
+    for (const evt of ["touchstart", "touchmove"]) grip.addEventListener(evt, (e) => e.stopPropagation(), { passive: true });
+    grip.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); });
+    grip.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0 || this.dragging) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const before = this.rowsOf(list).map((x) => x.nkRaw);
+      const startY = ev.clientY;
+      let moved = false;
+      this.dragging = true;
+      // listen on the window: moving the row in the page drops pointer capture on the handle
+      const scroller = list.closest(".cm-scroller, .markdown-preview-view");
+      const move = (e) => {
+        if (e.pointerId !== ev.pointerId) return;
+        e.preventDefault();
+        if (!moved) {
+          if (Math.abs(e.clientY - startY) < 4) return;
+          moved = true;
+          row.classList.add("is-dragging");
+          list.classList.add("is-sorting");
+          document.body.classList.add("nk-rel-sorting");
+        }
+        // the row goes before the first other row whose middle is below the pointer; the other
+        // rows move around it, so the dragged row never leaves the page (iPad/iPhone would drop the touch)
+        const all = this.rowsOf(list);
+        const others = all.filter((x) => x !== row);
+        let k = others.length;
+        for (let i = 0; i < others.length; i++) {
+          const b = others[i].getBoundingClientRect();
+          if (e.clientY < b.top + b.height / 2) { k = i; break; }
+        }
+        if (all.indexOf(row) !== k) {
+          others.slice(0, k).forEach((o) => list.insertBefore(o, row));
+          others.slice(k).forEach((o) => list.appendChild(o));
+        }
+        // scroll the note when dragging near its top or bottom edge
+        if (scroller) {
+          const sb = scroller.getBoundingClientRect();
+          if (e.clientY < sb.top + 40) scroller.scrollTop -= 12;
+          else if (e.clientY > sb.bottom - 40) scroller.scrollTop += 12;
+        }
+      };
+      const end = (e) => {
+        if (e.pointerId !== ev.pointerId) return;
+        window.removeEventListener("pointermove", move, true);
+        window.removeEventListener("pointerup", end, true);
+        window.removeEventListener("pointercancel", end, true);
+        row.classList.remove("is-dragging");
+        list.classList.remove("is-sorting");
+        document.body.classList.remove("nk-rel-sorting");
+        const after = this.rowsOf(list).map((x) => x.nkRaw);
+        this.dragging = false;
+        if (moved && after.join("\u0000") !== before.join("\u0000")) this.saveOrder(file, sec, after);
+        else this.refreshAll();
+      };
+      window.addEventListener("pointermove", move, true);
+      window.addEventListener("pointerup", end, true);
+      window.addEventListener("pointercancel", end, true);
+    });
+  }
+
+  moveRow(file, sec, list, row, to) {
+    const order = this.rowsOf(list).filter((x) => x !== row).map((x) => x.nkRaw);
+    order.splice(to, 0, row.nkRaw);
+    this.saveOrder(file, sec, order);
+  }
+
+  // the order is the order of the links in the note's property, which kanban cards read too
+  async saveOrder(file, sec, order) {
+    try {
+      await this.app.fileManager.processFrontMatter(file, (fm) => {
+        const pool = asList(fm[sec.property]).slice();
+        const next = [];
+        for (const raw of order) {
+          const i = pool.indexOf(raw);
+          if (i >= 0) next.push(pool.splice(i, 1)[0]);
+        }
+        // anything that wasn't shown as a row keeps its place at the end
+        fm[sec.property] = next.concat(pool);
+      });
+    } catch (e) {
+      console.error("[notion-style-kanban] reorder", e);
+      new obsidian.Notice("Couldn't save the new order: " + (e && e.message ? e.message : e));
+    }
+    this.refreshAll();
   }
 
   renderNewInput(el, file, sec) {
