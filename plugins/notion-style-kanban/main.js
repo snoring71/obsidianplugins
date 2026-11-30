@@ -2329,7 +2329,12 @@ class NoteIconHeader {
       native.insertAdjacentElement("afterend", el);
       this.wireTitle(view, el);
     }
-    if (el.dataset.editing === "1") return;
+    if (el.dataset.editing === "1") {
+      // the tab moved to another note mid-edit (e.g. a mouse's Back button, which doesn't take
+      // focus first): save the edit to the note it was typed in, then show this note's title
+      if (el.nkFile === view.file) return;
+      el.blur();
+    }
     const text = titleOf(fm) || (fm[TITLE_KEY] === "" || fm[TITLE_KEY] === null ? "" : view.file.basename);
     if (el.textContent !== text) el.textContent = text;
     if (this.plugin.focusTitlePath === view.file.path && host.closest(".markdown-source-view") && host.isShown()) {
@@ -2344,7 +2349,8 @@ class NoteIconHeader {
 
   wireTitle(view, el) {
     let original = "";
-    el.addEventListener("focus", () => { el.dataset.editing = "1"; original = el.textContent; });
+    // remember which note is being edited: the same title element stays when the tab navigates
+    el.addEventListener("focus", () => { el.dataset.editing = "1"; original = el.textContent; el.nkFile = view.file; });
     el.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" || ev.key === "Escape") {
         ev.preventDefault();
@@ -2361,8 +2367,10 @@ class NoteIconHeader {
     });
     el.addEventListener("blur", async () => {
       delete el.dataset.editing;
+      const file = el.nkFile;
+      el.nkFile = null;
       const text = el.textContent.replace(/\s+/g, " ").trim();
-      if (text !== original.replace(/\s+/g, " ").trim() && view.file) await this.plugin.setDisplayTitle(view.file, text);
+      if (file && text !== original.replace(/\s+/g, " ").trim() && this.app.vault.getAbstractFileByPath(file.path) === file) await this.plugin.setDisplayTitle(file, text);
       this.refreshSoon();
     });
   }
