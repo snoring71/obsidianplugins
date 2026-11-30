@@ -222,6 +222,9 @@
 .nk-sub-waiting .nk-sub-icon,
 .nk-sub-progress .nk-sub-icon { color: rgb(var(--nk-orange, 214, 141, 57)); }
 .nk-sub-blocked .nk-sub-icon { color: rgb(223, 84, 82); }
+/* A sub-task's own icon keeps its own color (inline style) or the default, never the status color */
+.nk-sub.has-own-icon .nk-sub-icon { color: var(--text-muted); }
+.nk-sub.has-own-icon .nk-sub-icon:hover { color: var(--text-normal); }
 .nk-sub-link {
   color: var(--text-normal);
   text-decoration: underline;
