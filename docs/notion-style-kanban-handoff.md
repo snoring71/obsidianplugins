@@ -149,6 +149,8 @@ Notes can carry their real Notion title in a `title` property; the board, links,
 
 Any property holding a list of links (Completed Tasks, Parent task, Blocked by…) shows one page per line in the properties list.
 
+0.30.0: rows in these sections can be dragged to change their order. On desktop a ⋮⋮ handle appears in the left margin when you hover a row; on iPhone/iPad the handle sits at the end of the row beside ⋯ (it uses pointer events with `touch-action: none`, and moves the other rows around the dragged one so the touch is never dropped). The ⋯ menu also has Move up / Move down. The order is saved as the order of the links in the parent's property (e.g. `Sub-task`), which is the order the kanban card's sub-task list uses too.
+
 ## View zoom (0.29.0)
 
 Obsidian's iPad and iPhone apps have no page zoom, so wide boards need sideways scrolling. Every `notion-kanban` and `notion-table` view has a small − / % / + control in its bottom-right corner; tapping the percentage resets to 100%. On touch screens a two-finger pinch on the board zooms too, keeping the spot between the fingers in place. Commands: "Zoom in on / Zoom out of / Reset zoom of this board or table view".

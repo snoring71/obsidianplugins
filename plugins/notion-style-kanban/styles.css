@@ -1088,6 +1088,25 @@ body:not(.is-mobile) .nk-sb-row.is-expandable:hover .nk-sb-icon { visibility: hi
 .nk-rel-action-icon svg { width: 15px; height: 15px; }
 .nk-rel-suggest-path { font-size: var(--font-ui-smaller); color: var(--text-faint); }
 
+/* drag to reorder: a ⋮⋮ handle in the left margin on hover (desktop), at the end of the row on phones/tablets */
+.nk-rel-row { position: relative; }
+.nk-rel-grip {
+  position: absolute; left: -20px; top: 7px; display: inline-flex; color: var(--text-faint); cursor: grab;
+  padding: 1px 0; border-radius: 3px; opacity: 0; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.nk-rel-grip svg { width: 16px; height: 16px; }
+.nk-rel-row:hover .nk-rel-grip { opacity: 1; }
+.nk-rel-grip:hover { background: var(--background-modifier-hover); color: var(--text-muted); }
+body.is-mobile .nk-rel-more { order: 11; }
+body.is-mobile .nk-rel-grip { position: static; order: 10; opacity: 1; margin-top: 1px; padding: 2px 4px; }
+.nk-rel-list.is-sorting .nk-rel-row:not(.is-dragging) { background: none; }
+.nk-rel-list.is-sorting .nk-rel-row:not(.is-dragging) .nk-rel-grip,
+.nk-rel-list.is-sorting .nk-rel-row:not(.is-dragging) .nk-rel-more { opacity: 0; }
+.nk-rel-row.is-dragging { background: var(--background-modifier-hover); box-shadow: 0 0 0 1px var(--background-modifier-border), 0 4px 12px rgba(0, 0, 0, 0.25); z-index: 2; }
+.nk-rel-row.is-dragging .nk-rel-grip { opacity: 1; cursor: grabbing; }
+body.nk-rel-sorting, body.nk-rel-sorting * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+body.is-mobile .nk-rel-list.is-sorting .nk-rel-row:not(.is-dragging) .nk-rel-grip { opacity: 0.4; }
+
 /* relation (link list) properties: one page per line, like Notion */
 .metadata-property.nk-link-list .multi-select-container,
 .metadata-property-value .multi-select-container:has(.internal-link) { flex-direction: column; flex-wrap: nowrap; align-items: flex-start; }
