@@ -155,6 +155,8 @@ Any property holding a list of links (Completed Tasks, Parent task, Blocked by�
 
 0.31.1: the title header remembers which note it was editing. A mouse's Back button navigates the tab without taking focus first, so the edit was saved on blur to the note the tab had moved to (the parent got the sub-task's new name).
 
+0.31.2: the page icon stays directly above the title. Switching Editing → Reading → Editing makes Obsidian take the inline title out of the editor and put it back with the properties, which left the icon under the Sub-task and Comments sections. The icon was only checked for the right parent, so it now also checks it sits right before the title.
+
 ## View zoom (0.29.0)
 
 Obsidian's iPad and iPhone apps have no page zoom, so wide boards need sideways scrolling. Every `notion-kanban` and `notion-table` view has a small − / % / + control in its bottom-right corner; tapping the percentage resets to 100%. On touch screens a two-finger pinch on the board zooms too, keeping the spot between the fingers in place. Commands: "Zoom in on / Zoom out of / Reset zoom of this board or table view".

@@ -2289,11 +2289,11 @@ class NoteIconHeader {
       let wrap = host.querySelector(":scope > .nk-note-icon-wrap, :scope > .mod-header > .nk-note-icon-wrap");
       const title = host.querySelector(":scope > .inline-title, :scope > .mod-header > .inline-title");
       const anchorParent = title ? title.parentElement : host;
-      if (!wrap || wrap.parentElement !== anchorParent) {
-        if (wrap) wrap.remove();
-        wrap = createDiv({ cls: "nk-note-icon-wrap" });
-        anchorParent.insertBefore(wrap, title || anchorParent.firstChild);
-      }
+      if (!wrap) wrap = createDiv({ cls: "nk-note-icon-wrap" });
+      // keep the icon directly above the title. Switching Reading -> Editing makes Obsidian take the
+      // inline title out and put it (and the properties) back, which can leave the icon below them.
+      const inPlace = title ? wrap.nextElementSibling === title : wrap.parentElement === host && !wrap.previousElementSibling;
+      if (!inPlace) anchorParent.insertBefore(wrap, title || anchorParent.firstChild);
       this.renderTitle(view, host, title, fm);
       if (wrap.dataset.value === value && wrap.dataset.path === file.path && wrap.childElementCount) return;
       wrap.dataset.value = value;
