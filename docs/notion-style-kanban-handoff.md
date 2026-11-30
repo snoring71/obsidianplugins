@@ -151,6 +151,10 @@ Any property holding a list of links (Completed Tasks, Parent task, Blocked by�
 
 0.30.0: rows in these sections can be dragged to change their order. On desktop a ⋮⋮ handle appears in the left margin when you hover a row; on iPhone/iPad the handle sits at the end of the row beside ⋯ (it uses pointer events with `touch-action: none`, and moves the other rows around the dragged one so the touch is never dropped). The ⋯ menu also has Move up / Move down. The order is saved as the order of the links in the parent's property (e.g. `Sub-task`), which is the order the kanban card's sub-task list uses too.
 
+0.31.0: deleting a note removes its links from every relation property the sections keep (Sub-task, Parent task, Completed Tasks, Related Notes, Task Board Item), like Notion. Before, the link stayed, showed as a grayed-out row, and clicking it created an empty note with that name. Clicking a row (or kanban sub-task) whose page is gone now offers to remove it instead, and the command "Remove deleted pages from Sub-task and other relations" cleans up old ones. Also in 0.31.0: buttons find their note from the open view, so they keep working after a new page is named (the block's `sourcePath` kept the old file name), and "Add subtask" puts the cursor in the Notion-style title instead of Obsidian's file rename, so the typed name becomes the title.
+
+0.31.1: the title header remembers which note it was editing. A mouse's Back button navigates the tab without taking focus first, so the edit was saved on blur to the note the tab had moved to (the parent got the sub-task's new name).
+
 ## View zoom (0.29.0)
 
 Obsidian's iPad and iPhone apps have no page zoom, so wide boards need sideways scrolling. Every `notion-kanban` and `notion-table` view has a small − / % / + control in its bottom-right corner; tapping the percentage resets to 100%. On touch screens a two-finger pinch on the board zooms too, keeping the spot between the fingers in place. Commands: "Zoom in on / Zoom out of / Reset zoom of this board or table view".

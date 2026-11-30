@@ -574,7 +574,9 @@ class NotionKanbanView extends obsidian.BasesView {
         const link = row.createSpan({ cls: "nk-sub-link" + (r.file ? "" : " is-unresolved"), text: r.name });
         link.onclick = (ev) => {
           ev.stopPropagation();
-          this.app.workspace.openLinkText(r.file ? r.file.path : r.linkpath, c.file.path, obsidian.Keymap.isModEvent(ev));
+          // a link to a deleted page would otherwise make a new, empty note with that name
+          if (!r.file) return new obsidian.Notice(`"${r.name}" no longer exists. Open "${displayTitle(c.file, this.app)}" to remove it from its sub-tasks.`);
+          this.app.workspace.openLinkText(r.file.path, c.file.path, obsidian.Keymap.isModEvent(ev));
         };
         link.onmouseover = (ev) => {
           this.app.workspace.trigger("hover-link", {
@@ -2327,7 +2329,12 @@ class NoteIconHeader {
       native.insertAdjacentElement("afterend", el);
       this.wireTitle(view, el);
     }
-    if (el.dataset.editing === "1") return;
+    if (el.dataset.editing === "1") {
+      // the tab moved to another note mid-edit (e.g. a mouse's Back button, which doesn't take
+      // focus first): save the edit to the note it was typed in, then show this note's title
+      if (el.nkFile === view.file) return;
+      el.blur();
+    }
     const text = titleOf(fm) || (fm[TITLE_KEY] === "" || fm[TITLE_KEY] === null ? "" : view.file.basename);
     if (el.textContent !== text) el.textContent = text;
     if (this.plugin.focusTitlePath === view.file.path && host.closest(".markdown-source-view") && host.isShown()) {
@@ -2342,7 +2349,8 @@ class NoteIconHeader {
 
   wireTitle(view, el) {
     let original = "";
-    el.addEventListener("focus", () => { el.dataset.editing = "1"; original = el.textContent; });
+    // remember which note is being edited: the same title element stays when the tab navigates
+    el.addEventListener("focus", () => { el.dataset.editing = "1"; original = el.textContent; el.nkFile = view.file; });
     el.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" || ev.key === "Escape") {
         ev.preventDefault();
@@ -2359,8 +2367,10 @@ class NoteIconHeader {
     });
     el.addEventListener("blur", async () => {
       delete el.dataset.editing;
+      const file = el.nkFile;
+      el.nkFile = null;
       const text = el.textContent.replace(/\s+/g, " ").trim();
-      if (text !== original.replace(/\s+/g, " ").trim() && view.file) await this.plugin.setDisplayTitle(view.file, text);
+      if (file && text !== original.replace(/\s+/g, " ").trim() && this.app.vault.getAbstractFileByPath(file.path) === file) await this.plugin.setDisplayTitle(file, text);
       this.refreshSoon();
     });
   }
@@ -3724,11 +3734,23 @@ class NoteButtons {
   constructor(plugin) {
     this.plugin = plugin;
     this.app = plugin.app;
+    this.renamed = new Map(); // old path -> new path, for buttons drawn before a rename
+    this.fresh = new Map(); // path of a page a button just made -> the title it was given
   }
 
   load() {
     const p = this.plugin;
     p.registerMarkdownCodeBlockProcessor("notion-button", (src, el, ctx) => this.render(src, el, ctx));
+    p.registerEvent(this.app.vault.on("rename", (f, old) => {
+      this.renamed.set(old, f.path);
+      this.renamed.delete(f.path);
+      // a new page named through Obsidian's own rename (file name) keeps that name as its title
+      if (this.fresh.has(old)) {
+        const t = this.fresh.get(old);
+        this.fresh.delete(old);
+        if (f instanceof obsidian.TFile) this.guard(() => this.adoptFileName(f, t));
+      }
+    }));
     p.addCommand({
       id: "insert-button",
       name: "Insert button",
@@ -3828,8 +3850,8 @@ class NoteButtons {
     btn.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      const file = this.app.vault.getAbstractFileByPath(ctx.sourcePath);
-      if (!(file instanceof obsidian.TFile)) return;
+      const file = this.fileFor(el, ctx);
+      if (!file) return new obsidian.Notice("Couldn't find the note this button is in. Try reopening it.");
       const run = () => {
         btn.disabled = true;
         this.guard(() => this.runButton(cfg, file, el, ctx)).finally(() => { btn.disabled = false; });
@@ -3847,8 +3869,22 @@ class NoteButtons {
     });
   }
 
+  // The note a drawn button belongs to. Obsidian doesn't redraw a block when its note is renamed
+  // (e.g. naming a new page), so ctx.sourcePath can be the old name: ask the open view instead,
+  // then follow renames seen since.
+  fileFor(el, ctx) {
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+      const v = leaf.view;
+      if (v && v.file && v.containerEl && v.containerEl.contains(el)) return v.file;
+    }
+    let path = ctx.sourcePath;
+    for (let i = 0; i < 20 && this.renamed.has(path); i++) path = this.renamed.get(path);
+    const f = this.app.vault.getAbstractFileByPath(path);
+    return f instanceof obsidian.TFile ? f : null;
+  }
+
   async replaceBlock(ctx, el, src, btn) {
-    const file = this.app.vault.getAbstractFileByPath(ctx.sourcePath);
+    const file = this.fileFor(el, ctx);
     if (!(file instanceof obsidian.TFile)) return;
     const info = ctx.getSectionInfo(el);
     const block = buttonBlock(normalizeButton(btn)).replace(/\n$/, "");
@@ -3869,6 +3905,15 @@ class NoteButtons {
     });
   }
 
+  async adoptFileName(file, defaultTitle) {
+    if (fileFitsTitle(file.basename, defaultTitle)) return;
+    let changed = false;
+    await this.app.fileManager.processFrontMatter(file, (fm) => {
+      if (fm[TITLE_KEY] === defaultTitle) { fm[TITLE_KEY] = file.basename; changed = true; }
+    });
+    if (changed) await this.plugin.retitleLinks([{ file, title: file.basename, oldLabels: [defaultTitle] }]);
+  }
+
   async guard(fn) {
     try { await fn(); } catch (e) {
       console.error("[notion-style-kanban] button failed", e);
@@ -3887,7 +3932,11 @@ class NoteButtons {
     if (toOpen.length) {
       const c = toOpen[0];
       const leaf = c.open === "split" ? this.app.workspace.getLeaf("split") : this.app.workspace.getLeaf("tab");
-      await leaf.openFile(c.file, { state: { mode: "source" }, eState: { rename: "all" } });
+      // Typing goes into the Notion-style title (the title property, which the file name follows).
+      // Obsidian's own rename ("rename: all") changed only the file name, so the title stayed "Subtask".
+      this.plugin.focusTitlePath = c.file.path;
+      await leaf.openFile(c.file, { state: { mode: "source" } });
+      if (this.plugin.noteIcons) this.plugin.noteIcons.refreshSoon();
     } else if (state.created.length) {
       const n = state.created.length;
       new obsidian.Notice(n === 1 ? `Added "${displayTitle(state.created[0].file)}"` : `Added ${n} tasks`);
@@ -3992,6 +4041,8 @@ class NoteButtons {
     // Notion keeps the title as typed; the file gets a safe, unique name and the title goes in a property
     const title = expandVars(step.name || (asChild ? "Subtask" : titleOf(tpl.fm) || tplName || "Untitled"), from).replace(/\s+/g, " ").trim() || "Untitled";
     const note = await this.app.vault.create(uniqueNotePath(this.app, folder, safeFileName(title)), withPropertiesBlock(expandBody(tpl.body || "", from)));
+    this.fresh.set(note.path, title);
+    window.setTimeout(() => this.fresh.delete(note.path), 10 * 60 * 1000);
     await this.app.fileManager.processFrontMatter(note, (fm) => {
       for (const [k, v] of Object.entries(tpl.fm)) if (!skipTemplateKey(k)) fm[k] = expandValue(v, from);
       fm[TITLE_KEY] = title;
@@ -7394,6 +7445,19 @@ class RelationSections {
     p.registerEvent(this.app.metadataCache.on("changed", () => this.refreshSoon()));
     p.registerEvent(this.app.vault.on("rename", () => this.refreshSoon()));
     p.registerEvent(this.app.workspace.on("nk:schema-changed", () => this.refreshSoon()));
+    // Notion drops a deleted page from every relation; Obsidian leaves the link behind, which showed
+    // as a grayed-out sub-task that opened (and re-created) an empty note
+    p.registerEvent(this.app.vault.on("delete", (f) => {
+      if (f instanceof obsidian.TFile && f.extension === "md") window.setTimeout(() => this.dropLinksTo(f.path), 300);
+    }));
+    p.addCommand({
+      id: "remove-missing-relation-links",
+      name: "Remove deleted pages from Sub-task and other relations",
+      callback: async () => {
+        const n = await this.dropMissingLinks(null);
+        new obsidian.Notice(n ? `Removed ${n} link${n === 1 ? "" : "s"} to deleted pages` : "No relation links to deleted pages found");
+      },
+    });
     this.observer = new MutationObserver(() => this.refreshSoon());
     this.app.workspace.onLayoutReady(() => this.refreshAll());
     // the sections replace these properties in the list, like Notion (right-click the icon to show them again)
@@ -7566,7 +7630,12 @@ class RelationSections {
     const name = body.createSpan({ cls: "nk-rel-name" + (r.file ? "" : " is-unresolved"), text: r.name });
     name.onclick = (ev) => {
       ev.preventDefault();
-      this.app.workspace.openLinkText(r.file ? r.file.path : r.path, file.path, obsidian.Keymap.isModEvent(ev));
+      // opening a link to a deleted page would make a new, empty note with that name
+      if (!r.file) {
+        new ConfirmModal(this.app, "Page not found", `"${r.name}" was deleted or moved out of the vault. Remove it from ${sec.label || sec.property}?`, "Remove", () => this.unlink(file, sec, r)).open();
+        return;
+      }
+      this.app.workspace.openLinkText(r.file.path, file.path, obsidian.Keymap.isModEvent(ev));
     };
     name.onmouseover = (ev) => {
       this.app.workspace.trigger("hover-link", {
@@ -7583,7 +7652,7 @@ class RelationSections {
       ev.preventDefault();
       ev.stopPropagation();
       const m = new obsidian.Menu();
-      m.addItem((i) => i.setTitle("Open in new tab").setIcon("file-plus").onClick(() => this.app.workspace.openLinkText(r.file ? r.file.path : r.path, file.path, "tab")));
+      if (r.file) m.addItem((i) => i.setTitle("Open in new tab").setIcon("file-plus").onClick(() => this.app.workspace.openLinkText(r.file.path, file.path, "tab")));
       if (r.file && sec.root && asList(sec.root.tabs).some((t) => t && t.property === (BUTTON_DEFAULTS.completedProperty)) && sec.property === sec.root.property && sec.reverse === BUTTON_DEFAULTS.parentProperty) {
         // the "Move to Completed Tasks" button, for this one sub-task
         m.addItem((i) => i.setTitle("Move to Completed Tasks").setIcon("square-check").onClick(() => this.plugin.noteButtons.completeSubtask(Object.assign({}, BUTTON_DEFAULTS), {}, r.file)));
@@ -7749,6 +7818,57 @@ class RelationSections {
     if (r.file && sec.reverse) {
       await this.app.fileManager.processFrontMatter(r.file, (fm) => { fm[sec.reverse] = nb.withoutLink(fm[sec.reverse], file, r.file); });
     }
+  }
+
+  // ----- links to deleted pages -----
+
+  // every list-of-links property the sections keep two-way (Sub-task, Parent task, Completed Tasks, ...)
+  relationProps() {
+    const out = new Set();
+    for (const s of this.sections) {
+      if (!s) continue;
+      for (const x of [s, ...asList(s.tabs)]) {
+        if (!x) continue;
+        if (x.property) out.add(x.property);
+        if (x.reverse) out.add(x.reverse);
+      }
+    }
+    return [...out];
+  }
+
+  // a link that no longer leads anywhere; with gonePath, only one that pointed at that deleted note
+  isGone(raw, from, gonePath) {
+    if (typeof raw !== "string") return false;
+    const { linkpath } = parseLink(raw);
+    if (!linkpath) return false;
+    if (this.app.metadataCache.getFirstLinkpathDest(linkpath, from.path)) return false;
+    if (!gonePath) return true;
+    const lp = linkpath.replace(/\.md$/, "");
+    const gone = gonePath.replace(/\.md$/, "");
+    return lp === gone || lp === gone.split("/").pop() || gone.endsWith("/" + lp);
+  }
+
+  async dropMissingLinks(gonePath) {
+    const props = this.relationProps();
+    let removed = 0;
+    for (const f of this.app.vault.getMarkdownFiles()) {
+      const fm = this.fm(f);
+      if (!props.some((k) => asList(fm[k]).some((x) => this.isGone(x, f, gonePath)))) continue;
+      await this.app.fileManager.processFrontMatter(f, (data) => {
+        for (const k of props) {
+          if (!Array.isArray(data[k]) && typeof data[k] !== "string") continue;
+          const list = asList(data[k]);
+          const kept = list.filter((x) => !this.isGone(x, f, gonePath));
+          if (kept.length !== list.length) { removed += list.length - kept.length; data[k] = kept; }
+        }
+      });
+    }
+    return removed;
+  }
+
+  async dropLinksTo(path) {
+    try { await this.dropMissingLinks(path); } catch (e) { console.error("[notion-style-kanban] relation cleanup", e); }
+    this.refreshSoon();
   }
 
   async toggleDone(file, sec, isDone) {
