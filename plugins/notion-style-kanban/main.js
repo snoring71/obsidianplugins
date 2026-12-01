@@ -7458,6 +7458,7 @@ class RelationSections {
         new obsidian.Notice(n ? `Removed ${n} link${n === 1 ? "" : "s"} to deleted pages` : "No relation links to deleted pages found");
       },
     });
+    this.loadTwoWay();
     this.observer = new MutationObserver(() => this.refreshSoon());
     this.app.workspace.onLayoutReady(() => this.refreshAll());
     // the sections replace these properties in the list, like Notion (right-click the icon to show them again)
@@ -7818,6 +7819,153 @@ class RelationSections {
     if (r.file && sec.reverse) {
       await this.app.fileManager.processFrontMatter(r.file, (fm) => { fm[sec.reverse] = nb.withoutLink(fm[sec.reverse], file, r.file); });
     }
+  }
+
+  // ----- two-way relations edited in the properties list -----
+  //
+  // The sections keep both sides in step, but a link typed straight into a property (e.g. "Task
+  // Board Item" on a Notes Database page) used to change only that page. Like a Notion two-way
+  // relation, adding or removing a page on either side now adds or removes the link on the other.
+  // Only many-to-many pairs with a different name on each side (Related Notes <-> Task Board Item);
+  // Sub-task <-> Parent task has its own rules (one parent, Completed Tasks) and stays with the
+  // section and button actions.
+
+  twoWayPairs() {
+    const out = new Map(); // property -> property on the other side
+    for (const s of this.sections) {
+      if (!s || !s.property || !s.reverse || s.reverseSingle || sameText(s.reverse, s.property)) continue;
+      out.set(s.property, s.reverse);
+      out.set(s.reverse, s.property);
+    }
+    return out;
+  }
+
+  // the property's name as the note spells it (Obsidian property names ignore case)
+  keyIn(fm, prop) {
+    return Object.keys(fm || {}).find((x) => sameText(x, prop)) || prop;
+  }
+
+  // the pages each two-way property links to, as sets of paths
+  twoWayState(file) {
+    const fm = this.fm(file);
+    const nb = this.plugin.noteButtons;
+    const st = {};
+    for (const prop of this.twoWayPairs().keys()) {
+      const k = Object.keys(fm).find((x) => sameText(x, prop));
+      st[prop] = new Set(k && nb ? nb.linkedFiles(fm[k], file).map((f) => f.path) : []);
+    }
+    return st;
+  }
+
+  rememberTwoWay(file) {
+    const st = this.twoWayState(file);
+    if (Object.values(st).some((x) => x.size)) this.twoWay.set(file.path, st);
+    else this.twoWay.delete(file.path);
+    return st;
+  }
+
+  loadTwoWay() {
+    const p = this.plugin;
+    this.twoWay = new Map(); // path -> the links we last saw (and acted on)
+    this.twoWayTimers = new Map();
+    this.twoWayReady = false;
+    const snapshot = () => {
+      this.twoWay.clear();
+      for (const f of this.app.vault.getMarkdownFiles()) this.rememberTwoWay(f);
+      this.twoWayReady = true;
+    };
+    this.app.workspace.onLayoutReady(() => {
+      if (this.app.metadataCache.resolvedLinks && this.app.metadataCache.resolved !== false) { snapshot(); return; }
+      const ref = this.app.metadataCache.on("resolved", () => { this.app.metadataCache.offref(ref); if (!this.twoWayReady) snapshot(); });
+      p.registerEvent(ref);
+    });
+    p.registerEvent(this.app.metadataCache.on("changed", (file) => {
+      if (!this.twoWayReady || !(file instanceof obsidian.TFile) || file.extension !== "md") return;
+      // let the property editor settle (it saves as links are picked) before acting
+      window.clearTimeout(this.twoWayTimers.get(file.path));
+      this.twoWayTimers.set(file.path, window.setTimeout(() => {
+        this.twoWayTimers.delete(file.path);
+        this.syncTwoWay(file).catch((e) => console.error("[notion-style-kanban] two-way relation", e));
+      }, 700));
+    }));
+    p.register(() => { for (const t of this.twoWayTimers.values()) window.clearTimeout(t); });
+    p.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      const st = this.twoWay.get(oldPath);
+      if (st) { this.twoWay.delete(oldPath); this.twoWay.set(file.path, st); }
+      for (const s of this.twoWay.values()) {
+        for (const set of Object.values(s)) if (set.delete(oldPath)) set.add(file.path);
+      }
+    }));
+    p.registerEvent(this.app.vault.on("delete", (file) => this.twoWay.delete(file.path)));
+    p.addCommand({
+      id: "repair-two-way-relations",
+      name: "Fill in missing two-way relation links (Related Notes / Task Board Item)",
+      callback: async () => {
+        const n = await this.repairTwoWay();
+        new obsidian.Notice(n ? `Added ${n} missing link${n === 1 ? "" : "s"}` : "Every Related Notes / Task Board Item link already has its other side");
+      },
+    });
+  }
+
+  // Was this change made on this device? A page open in an editor is, and so is anything changed
+  // while a base is the active tab. A page nobody has open that changes came from Obsidian Sync: the
+  // device that made the change already updated the other side, which arrives through Sync too.
+  editedHere(file) {
+    const ws = this.app.workspace;
+    if (ws.getLeavesOfType("markdown").some((l) => l.view && l.view.file && l.view.file.path === file.path)) return true;
+    const leaf = ws.getMostRecentLeaf ? ws.getMostRecentLeaf() : ws.activeLeaf;
+    try { return !!(leaf && leaf.view && leaf.view.getViewType() === "bases"); } catch (e) { return false; }
+  }
+
+  async syncTwoWay(file) {
+    if (!(this.app.vault.getAbstractFileByPath(file.path) instanceof obsidian.TFile)) return;
+    const nb = this.plugin.noteButtons;
+    if (!nb) return;
+    const before = this.twoWay.get(file.path) || {};
+    const now = this.rememberTwoWay(file);
+    if (!this.editedHere(file)) return;
+    for (const [prop, other] of this.twoWayPairs()) {
+      const was = before[prop] || new Set();
+      const is = now[prop] || new Set();
+      for (const path of is) {
+        if (was.has(path) || path === file.path) continue;
+        const t = this.app.vault.getAbstractFileByPath(path);
+        if (!(t instanceof obsidian.TFile) || t.extension !== "md") continue;
+        const tfm = this.fm(t);
+        if (nb.has(tfm[this.keyIn(tfm, other)], file, t)) continue;
+        await this.app.fileManager.processFrontMatter(t, (fm) => { const k = this.keyIn(fm, other); fm[k] = nb.withLink(fm[k], file, t); });
+      }
+      for (const path of was) {
+        if (is.has(path)) continue;
+        const t = this.app.vault.getAbstractFileByPath(path);
+        if (!(t instanceof obsidian.TFile)) continue;
+        const tfm = this.fm(t);
+        if (!nb.has(tfm[this.keyIn(tfm, other)], file, t)) continue;
+        await this.app.fileManager.processFrontMatter(t, (fm) => { const k = this.keyIn(fm, other); fm[k] = nb.withoutLink(fm[k], file, t); });
+      }
+    }
+  }
+
+  // one-sided links from before this existed: add the missing side (never removes anything)
+  async repairTwoWay() {
+    const nb = this.plugin.noteButtons;
+    const pairs = this.twoWayPairs();
+    let added = 0;
+    for (const f of this.app.vault.getMarkdownFiles()) {
+      const fm = this.fm(f);
+      for (const [prop, other] of pairs) {
+        const k = Object.keys(fm).find((x) => sameText(x, prop));
+        if (!k) continue;
+        for (const t of nb.linkedFiles(fm[k], f)) {
+          if (t.path === f.path || t.extension !== "md") continue;
+          const tfm = this.fm(t);
+          if (nb.has(tfm[this.keyIn(tfm, other)], f, t)) continue;
+          await this.app.fileManager.processFrontMatter(t, (data) => { const kk = this.keyIn(data, other); data[kk] = nb.withLink(data[kk], f, t); });
+          added++;
+        }
+      }
+    }
+    return added;
   }
 
   // ----- links to deleted pages -----
