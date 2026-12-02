@@ -1239,3 +1239,13 @@ body:not(.is-mobile) .nk-zoom { bottom: calc(10px + var(--nk-status-bar-h, 30px)
 .nk-zoom-label:hover { color: var(--text-normal); }
 .is-mobile .nk-zoom-btn { width: 30px; height: 30px; }
 .is-mobile .nk-zoom { opacity: 0.85; }
+
+/* ---------- Indented headings (Tab / Shift+Tab on a heading) ---------- */
+body {
+  --nk-hi-step: calc(var(--font-text-size, 16px) * 1.75);
+}
+.markdown-source-view.mod-cm6 .cm-content > .cm-line.nk-hi-line,
+.markdown-source-view.mod-cm6 .cm-content > .nk-hi-block,
+.markdown-rendered .nk-hi-block {
+  margin-inline-start: calc(var(--nk-hi, 0) * var(--nk-hi-step)) !important;
+}
