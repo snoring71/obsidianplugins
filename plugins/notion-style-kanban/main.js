@@ -6180,6 +6180,11 @@ function commentHiderExtension() {
 const HEADING_INDENT_MAX = 8;
 const HEADING_LINE_RE = /^( {0,3})(#{1,6})([ \t]+|$)/;
 const FENCE_RE = /^\s*(`{3,}|~{3,})/;
+const LIST_LINE_RE = /^([-*+]|\d+[.)])(\s|$)/;
+// A line's own indent is kept in a hidden comment at its end: " %%indent:+1%%" moves just that
+// line one level right; " %%indent:-1%%" takes the line (and the lines after it) out of the
+// indented heading it sits under. Leading tabs can't be used: they'd turn text into a code block.
+const LINE_INDENT_RE = /[ \t]*%%indent:([+-]?\d+)%%[ \t]*$/;
 
 // Parse a heading line. own = indent levels stored on it; runFrom/runTo = the whitespace
 // after the # marks (the first character there is Markdown's separator, the rest is ours).
@@ -6192,74 +6197,110 @@ function parseHeadingLine(text) {
   return { level: m[2].length, own, runFrom, runTo: runFrom + run.length, run };
 }
 
+function parseLineIndent(text) {
+  const m = LINE_INDENT_RE.exec(text);
+  if (!m) return null;
+  return { v: parseInt(m[1], 10) || 0, from: m.index, to: text.length };
+}
+
 // Indent level for every line of a note (array of line strings), or null when nothing is indented.
 function headingIndentMap(lines) {
   const r = scanHeadings(lines);
   if (!r.any) return null;
   r.indent.heads = r.heads;
+  r.indent.kind = r.kind;
   return r.indent;
 }
 
-// Walk a note once: which lines are real headings (not in frontmatter or a code block), and
-// each line's indent.
+// Walk a note once. For each line: its indent, whether it's a real heading, its kind
+// ("x" frontmatter/code, "h" heading, "b" blank, "l" list item, "q" quote/table, "p" text),
+// the section indent it sits in (base) and how many indent levels it could still leave (avail).
 function scanHeadings(lines) {
-  const out = new Array(lines.length).fill(0);
-  const heads = new Array(lines.length).fill(false);
+  const n = lines.length;
+  const out = new Array(n).fill(0);
+  const heads = new Array(n).fill(false);
+  const kind = new Array(n).fill("x");
+  const base = new Array(n).fill(0);
+  const avail = new Array(n).fill(0);
   let any = false;
   let i = 0;
-  if (lines.length && /^---\s*$/.test(lines[0])) {
-    for (i = 1; i < lines.length; i++) if (/^(---|\.\.\.)\s*$/.test(lines[i])) { i++; break; }
+  if (n && /^---\s*$/.test(lines[0])) {
+    for (i = 1; i < n; i++) if (/^(---|\.\.\.)\s*$/.test(lines[i])) { i++; break; }
   }
   const stack = []; // { level, eff }
+  const top = () => (stack.length ? stack[stack.length - 1].eff : 0);
+  const levels = () => { let c = 0, last = 0; for (const s of stack) if (s.eff > last) { c++; last = s.eff; } return c; };
   let fence = null;
-  for (; i < lines.length; i++) {
+  for (; i < n; i++) {
     const text = lines[i];
-    const cur = stack.length ? stack[stack.length - 1].eff : 0;
     if (fence) {
-      out[i] = cur;
+      out[i] = top();
       const f = FENCE_RE.exec(text);
       if (f && f[1][0] === fence[0] && f[1].length >= fence.length && text.trim() === f[1]) fence = null;
       continue;
     }
     const f = FENCE_RE.exec(text);
-    if (f) { fence = f[1]; out[i] = cur; continue; }
+    if (f) { fence = f[1]; out[i] = top(); continue; }
     const h = parseHeadingLine(text);
-    if (!h) { out[i] = cur; continue; }
-    while (stack.length && stack[stack.length - 1].level >= h.level) stack.pop();
-    const eff = (stack.length ? stack[stack.length - 1].eff : 0) + h.own;
-    stack.push({ level: h.level, eff });
-    out[i] = eff;
-    heads[i] = true;
-    if (eff) any = true;
+    if (h) {
+      while (stack.length && stack[stack.length - 1].level >= h.level) stack.pop();
+      const eff = top() + h.own;
+      stack.push({ level: h.level, eff });
+      out[i] = eff;
+      heads[i] = true;
+      kind[i] = "h";
+      if (eff) any = true;
+      continue;
+    }
+    base[i] = top();
+    avail[i] = levels();
+    const stripped = text.replace(/^\s+/, "");
+    if (!stripped) { kind[i] = "b"; out[i] = top(); continue; }
+    kind[i] = LIST_LINE_RE.test(stripped) ? "l" : /^[>|]/.test(stripped) ? "q" : "p";
+    const mk = parseLineIndent(text);
+    const v = mk ? mk.v : 0;
+    if (mk) any = true;
+    for (let k = 0; k < -v; k++) {
+      const e = top();
+      if (!e) break;
+      while (stack.length && stack[stack.length - 1].eff >= e) stack.pop();
+    }
+    out[i] = top() + Math.max(v, 0);
+    if (out[i]) any = true;
   }
-  return { indent: out, heads, any };
+  return { indent: out, heads, kind, base, avail, any };
 }
 
 function headingIndentSignature(map) {
   return map ? map.join(",") : "";
 }
 
-// The changes that indent (dir 1) or outdent (dir -1) every heading line touched by the
-// selection. Returns null when the selection touches no heading (Tab then works as usual).
+// The changes Tab (dir 1) or Shift+Tab (dir -1) should make for the selection, or null to let
+// Obsidian handle the key as usual.
+// - Heading lines: indent/outdent the heading, which carries its whole section with it.
+// - Other lines inside an indented heading's section: text moves right/left as normal text;
+//   Shift+Tab at the section's edge takes the line out of the section. List items keep
+//   Obsidian's own nesting, except for leaving or rejoining the section.
 function headingIndentChanges(state, dir) {
   const doc = state.doc;
-  const heads = scanHeadings(doc.toString().split("\n")).heads;
+  const lines = doc.toString().split("\n");
+  let scan = scanHeadings(lines);
+  const nums = [];
   const seen = new Set();
-  const changes = [];
-  let headings = 0;
   for (const r of state.selection.ranges) {
     const first = doc.lineAt(r.from).number;
     let last = doc.lineAt(r.to).number;
     // a selection that ends at the very start of a line doesn't include that line
     if (last > first && doc.line(last).from === r.to) last--;
-    for (let n = first; n <= last; n++) {
-      if (seen.has(n)) continue;
-      seen.add(n);
-      if (!heads[n - 1]) continue;
+    for (let n = first; n <= last; n++) if (!seen.has(n)) { seen.add(n); nums.push(n); }
+  }
+  const changes = [];
+  const headLines = nums.filter((n) => scan.heads[n - 1]);
+  if (headLines.length) {
+    for (const n of headLines) {
       const line = doc.line(n);
       const h = parseHeadingLine(line.text);
       if (!h) continue;
-      headings++;
       if (dir > 0) {
         if (h.own >= HEADING_INDENT_MAX) continue;
         changes.push(h.run.length ? { from: line.from + h.runTo, insert: "\t" } : { from: line.from + h.runTo, insert: " \t" });
@@ -6270,9 +6311,62 @@ function headingIndentChanges(state, dir) {
         changes.push({ from: line.from + h.runFrom + idx, to: line.from + h.runFrom + idx + 1 });
       }
     }
+    return changes;
   }
-  if (!headings) return null;
-  return changes;
+  let ours = 0;
+  // the first line decides whether the key is ours; later lines are judged after the earlier
+  // ones changed (taking line 1 out of a section already takes the lines after it out too)
+  for (const n of nums) {
+    const i = n - 1;
+    const k = scan.kind[i];
+    if (k === "b") continue;
+    let pk = "";
+    for (let j = i - 1; j >= 0; j--) if (scan.kind[j] !== "b") { pk = scan.kind[j]; break; }
+    // indented text right under a list item belongs to that item: leave it to Obsidian
+    if (k === "p" && pk === "l" && /^\s/.test(lines[i])) { if (!ours) return null; continue; }
+    const r = lineIndentChange(doc.line(n), lines[i], k, scan.base[i], scan.avail[i], dir);
+    if (!r) { if (!ours) return null; continue; }
+    ours++;
+    changes.push(...r.changes);
+    lines[i] = r.text;
+    scan = scanHeadings(lines);
+  }
+  return ours ? changes : null;
+}
+
+// Tab/Shift+Tab on one non-heading line: { changes, text } or null when it isn't ours.
+function lineIndentChange(line, text, k, base, avail, dir) {
+  {
+    if (k !== "p" && k !== "l") return null;
+    const changes = [];
+    const mk = parseLineIndent(text);
+    const v = mk ? mk.v : 0;
+    const ws = /^\s*/.exec(text)[0];
+    let next;
+    let stripWs = false;
+    if (k === "l") {
+      // nested list items (leading whitespace) and ordinary list nesting stay Obsidian's
+      if (dir > 0 && v < 0) next = v + 1;
+      else if (dir < 0 && !ws.length && v <= 0 && -v < avail) next = v - 1;
+      else return null;
+    } else {
+      const tabs = ws.replace(/ {4}/g, "\t").replace(/ /g, "").length;
+      const cur = v + tabs;
+      if (!base && !mk && !tabs) return null; // plain text outside any indented heading
+      if (dir > 0) next = Math.min(cur + 1, HEADING_INDENT_MAX);
+      else if (cur > 0) next = cur - 1;
+      else if (-cur < avail) next = cur - 1;
+      else return null;
+      stripWs = ws.length > 0;
+    }
+    const tail = next ? " %%indent:" + (next > 0 ? "+" : "") + next + "%%" : "";
+    if (stripWs) changes.push({ from: line.from, to: line.from + ws.length });
+    let out = mk ? text.slice(0, mk.from) + tail : text + tail;
+    if (mk) changes.push({ from: line.from + mk.from, to: line.from + mk.to, insert: tail });
+    else if (tail) changes.push({ from: line.to, insert: tail });
+    if (stripWs) out = out.slice(ws.length);
+    return { changes, text: out };
+  }
 }
 
 class HeadingIndent {
@@ -6414,6 +6508,14 @@ class HeadingIndent {
           const h = this.map.heads[i] ? parseHeadingLine(line.text) : null;
           if (n) b.add(line.from, line.from, lineDeco(n));
           // hide the stored tabs after the # marks (the margin shows the indent instead)
+          if (!h) {
+            const k = this.map.kind[i];
+            const mk = (k === "p" || k === "l") && line.text.indexOf("%%indent:") >= 0 ? parseLineIndent(line.text) : null;
+            if (mk) {
+              b.add(line.from + mk.from, line.from + mk.to, hide);
+              hb.add(line.from + mk.from, line.from + mk.to, hide);
+            }
+          }
           if (h && h.own && h.runTo - h.runFrom > 1) {
             const from = line.from + h.runFrom + 1;
             const to = line.from + h.runTo;
