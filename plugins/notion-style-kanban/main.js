@@ -4097,7 +4097,7 @@ class NoteButtons {
     // strip only the properties block: blank lines and "---" dividers right after it are content
     const body = text.replace(/^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/, "");
     const fm = JSON.parse(JSON.stringify((c && c.frontmatter) || {}));
-    return { fm, body };
+    return { fm, body, path: t.path };
   }
 
   // ----- actions -----
@@ -4112,6 +4112,7 @@ class NoteButtons {
     // Notion keeps the title as typed; the file gets a safe, unique name and the title goes in a property
     const title = expandVars(step.name || (asChild ? "Subtask" : titleOf(tpl.fm) || tplName || "Untitled"), from).replace(/\s+/g, " ").trim() || "Untitled";
     const note = await this.app.vault.create(uniqueNotePath(this.app, folder, safeFileName(title)), withPropertiesBlock(expandBody(tpl.body || "", from)));
+    if (tpl.path) await this.plugin.folds.copyFromTemplate(tpl.path, note.path);
     this.fresh.set(note.path, title);
     window.setTimeout(() => this.fresh.delete(note.path), 10 * 60 * 1000);
     await this.app.fileManager.processFrontMatter(note, (fm) => {
@@ -5111,6 +5112,7 @@ class TemplateLibrary {
     const folder = db.notesFolder;
     if (folder && !this.app.vault.getAbstractFileByPath(folder)) await this.app.vault.createFolder(folder);
     const note = await this.app.vault.create(uniqueNotePath(this.app, folder, safeFileName(title || "Untitled")), withPropertiesBlock(expandBody(read.body || "", null, now)));
+    if (read.path) await this.plugin.folds.copyFromTemplate(read.path, note.path);
     await this.app.fileManager.processFrontMatter(note, (fm) => {
       for (const [k, v] of Object.entries(read.fm)) if (!skipTemplateKey(k)) fm[k] = expandValue(v, null, now);
       fm[TITLE_KEY] = title;
@@ -5229,6 +5231,7 @@ class TemplateLibrary {
     const text = await this.app.vault.read(tpl.file);
     const folder = tpl.file.parent ? tpl.file.parent.path : db.folderPath;
     const file = await this.app.vault.create(uniqueNotePath(this.app, folder, tpl.file.basename + " copy"), text);
+    this.plugin.folds.copyExact(tpl.file.path, file.path);
     await this.app.fileManager.processFrontMatter(file, (fm) => { delete fm[DEFAULT_KEY]; delete fm[REPEAT_KEY]; delete fm[REPEAT_LAST_KEY]; });
     return file;
   }
@@ -10551,6 +10554,270 @@ class SidebarView extends obsidian.ItemView {
   }
 }
 
+// ----- remembered folds -----
+// Obsidian keeps collapsed headings and lines in localStorage: per device, by line number, and it
+// drops every fold of a note as soon as the note's line count differs from when they were saved
+// (a property added by a board, an edit synced from another device, ...). FoldSync keeps them in
+// data.json `folds` instead, so Sync carries them to every device, anchored to the folded line's
+// text so they follow the line when it moves. A note made from a template starts with the
+// template's folds. See docs/folds.md.
+//
+// data.json folds: { "<path>": { t: savedAt, n: lineCount, c?: 1 (copied from a template),
+//   f: [ { p: 1 } (properties collapsed) | { l: line, b: line in body, x: line text } ] } }
+// An entry with no f is a "nothing folded" marker so an older fold elsewhere doesn't come back.
+
+const FOLD_FORGET_DAYS = 60;
+
+function foldNorm(s) {
+  return String(s || "").replace(/\r$/, "").trim();
+}
+
+function foldLineCount(text) {
+  return String(text).split("\n").length;
+}
+
+// first line after the properties block (0 when there is none)
+function foldBodyStart(text) {
+  const m = /^﻿?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(text);
+  if (!m) return 0;
+  const n = (m[0].match(/\n/g) || []).length;
+  return /\n$/.test(m[0]) ? n : n + 1;
+}
+
+function mergeFolds(a, b) {
+  const out = Object.assign({}, a || {});
+  for (const [k, v] of Object.entries(b || {})) if (!out[k] || (v && v.t > out[k].t)) out[k] = v;
+  return out;
+}
+
+class FoldSync {
+  constructor(plugin) {
+    this.plugin = plugin;
+    this.app = plugin.app;
+    this.ctx = null; // { path, text } while a markdown view loads a note
+    this.saveSoon = obsidian.debounce(() => this.plugin.saveData(this.plugin.settings), 1500, true);
+  }
+
+  get store() {
+    const s = this.plugin.settings;
+    if (!s.folds || typeof s.folds !== "object" || Array.isArray(s.folds)) s.folds = {};
+    return s.folds;
+  }
+
+  load() {
+    const fm = this.app.foldManager;
+    if (!fm || typeof fm.loadPath !== "function" || typeof fm.savePath !== "function") return;
+    const self = this;
+    const origLoad = (this.origLoad = fm.loadPath);
+    const origSave = fm.savePath;
+    const loadPath = function (path) {
+      const local = origLoad.call(this, path);
+      try { return self.loadFor(path, local); } catch (e) { console.warn("Notion-style Kanban: folds", e); return local; }
+    };
+    const savePath = function (path, info) {
+      let before = null;
+      try { before = origLoad.call(this, path); } catch (e) {}
+      const r = origSave.call(this, path, info);
+      try { self.saveFor(path, info, before); } catch (e) { console.warn("Notion-style Kanban: folds", e); }
+      return r;
+    };
+    fm.loadPath = loadPath;
+    fm.savePath = savePath;
+    this.plugin.register(() => {
+      if (fm.loadPath === loadPath) fm.loadPath = origLoad;
+      if (fm.savePath === savePath) fm.savePath = origSave;
+    });
+
+    // Obsidian asks for a note's folds while a view loads it; remember that text so the folds
+    // can be matched to it (the view hasn't finished loading, so it can't be asked yet)
+    const proto = obsidian.MarkdownView && obsidian.MarkdownView.prototype;
+    if (proto && typeof proto.setViewData === "function") {
+      const orig = proto.setViewData;
+      const patched = function (data, clear) {
+        const prev = self.ctx;
+        if (clear && this.file) self.ctx = this.subpath ? { path: this.file.path, skip: true } : { path: this.file.path, text: data };
+        try { return orig.apply(this, arguments); } finally { self.ctx = prev; }
+      };
+      proto.setViewData = patched;
+      this.plugin.register(() => { if (proto.setViewData === patched) proto.setViewData = orig; });
+    }
+
+    const p = this.plugin;
+    p.registerEvent(this.app.vault.on("rename", (f, old) => {
+      const s = this.store;
+      if (!s[old]) return;
+      s[f.path] = Object.assign({}, s[old], { t: Date.now() });
+      delete s[old];
+      this.saveSoon();
+    }));
+    p.registerEvent(this.app.vault.on("delete", (f) => {
+      if (!this.store[f.path]) return;
+      delete this.store[f.path];
+      this.saveSoon();
+    }));
+    this.app.workspace.onLayoutReady(() => this.prune());
+  }
+
+  // "nothing folded" markers and notes that are gone, once they're old enough to have synced everywhere
+  prune() {
+    const s = this.store;
+    const cutoff = Date.now() - FOLD_FORGET_DAYS * 864e5;
+    let n = 0;
+    for (const [k, v] of Object.entries(s)) {
+      const old = !v || !(v.t > cutoff);
+      if (old && (!v || !v.f || !v.f.length || !this.app.vault.getAbstractFileByPath(k))) { delete s[k]; n++; }
+    }
+    if (n) this.saveSoon();
+  }
+
+  isNote(path) {
+    return typeof path === "string" && /\.md$/i.test(path);
+  }
+
+  // the note's current text, from the view loading it or an open tab
+  textFor(path) {
+    if (this.ctx && this.ctx.path === path) return this.ctx.skip ? undefined : this.ctx.text;
+    for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
+      const v = leaf.view;
+      if (!v || !v.file || v.file.path !== path) continue;
+      try {
+        const t = v.getViewData();
+        if (typeof t === "string") return t;
+      } catch (e) {}
+      if (typeof v.data === "string") return v.data;
+    }
+    return null;
+  }
+
+  entryFrom(info, text) {
+    const lines = String(text).split("\n");
+    const bs = foldBodyStart(text);
+    const f = [];
+    for (const fold of info.folds || []) {
+      if (fold.from === 0 && bs > 0) f.push({ p: 1 });
+      else if (fold.from >= 0 && fold.from < lines.length) f.push({ l: fold.from, b: fold.from - bs, x: foldNorm(lines[fold.from]) });
+    }
+    return { t: Date.now(), n: lines.length, f };
+  }
+
+  infoFrom(e, text) {
+    if (text === null) {
+      // no text to check against: use the saved lines (Obsidian skips them if the note changed)
+      if (e.c) return null;
+      return { folds: e.f.map((x) => (x.p ? { from: 0, to: 0 } : { from: x.l, to: x.l })), lines: e.n };
+    }
+    const lines = String(text).split("\n");
+    const norm = lines.map(foldNorm);
+    const bs = foldBodyStart(text);
+    const used = new Set();
+    const out = [];
+    for (const x of e.f) {
+      if (x.p) {
+        if (bs > 0 && !used.has(0)) { used.add(0); out.push(0); }
+        continue;
+      }
+      const at = bs + x.b;
+      let hit = -1;
+      if (at >= bs && at < lines.length && norm[at] === x.x && !used.has(at)) hit = at;
+      else if (x.x) {
+        // the line moved: take the nearest line with the same text
+        let best = Infinity;
+        for (let i = bs; i < lines.length; i++) {
+          if (norm[i] !== x.x || used.has(i)) continue;
+          const d = Math.abs(i - at);
+          if (d < best) { best = d; hit = i; }
+        }
+      }
+      // copied from a template: a heading with {{date}} in it reads differently in the new note
+      if (hit < 0 && e.c && at >= bs && at < lines.length && norm[at] && !used.has(at)) hit = at;
+      if (hit >= 0) { used.add(hit); out.push(hit); }
+    }
+    if (!out.length) return null;
+    out.sort((a, b) => a - b);
+    return { folds: out.map((l) => ({ from: l, to: l })), lines: lines.length };
+  }
+
+  loadFor(path, local) {
+    if (!this.isNote(path)) return local;
+    const text = this.textFor(path);
+    if (text === undefined) return local;
+    const e = this.store[path];
+    if (!e) {
+      // first visit since 0.35.0: keep this device's folds, and share them if they still fit
+      if (local && local.folds && local.folds.length && typeof text === "string" && local.lines === foldLineCount(text)) {
+        this.store[path] = this.entryFrom(local, text);
+        this.saveSoon();
+      }
+      return local;
+    }
+    if (!e.f || !e.f.length) return null;
+    return this.infoFrom(e, text);
+  }
+
+  saveFor(path, info, before) {
+    if (!this.isNote(path)) return;
+    const s = this.store;
+    const old = s[path];
+    if (!info || !info.folds || !info.folds.length) {
+      // only worth a marker if something was folded before (here or on another device)
+      const had = (old && old.f && old.f.length) || (!old && before && before.folds && before.folds.length);
+      if (!had) return;
+      s[path] = { t: Date.now(), f: [] };
+      this.saveSoon();
+      return;
+    }
+    const put = (text) => {
+      if (foldLineCount(text) !== info.lines) return false;
+      const e = this.entryFrom(info, text);
+      const cur = s[path];
+      if (cur && cur.n === e.n && !cur.c && JSON.stringify(cur.f) === JSON.stringify(e.f)) return true;
+      s[path] = e;
+      this.saveSoon();
+      return true;
+    };
+    const text = this.textFor(path);
+    if (typeof text === "string" && put(text)) return;
+    // not open in a tab (a hover preview, an embed): match against the file
+    const file = this.app.vault.getFileByPath(path);
+    if (!file) return;
+    const stamp = Date.now();
+    this.app.vault.cachedRead(file).then((t) => {
+      const cur = s[path];
+      if (cur && cur.t > stamp) return;
+      put(t);
+    }).catch(() => {});
+  }
+
+  // a new note made from a template starts with the template's folds
+  async copyFromTemplate(tplPath, notePath) {
+    try {
+      if (!this.isNote(tplPath) || !notePath) return;
+      let e = this.store[tplPath];
+      if (!e && this.origLoad) {
+        const local = this.origLoad.call(this.app.foldManager, tplPath);
+        const file = this.app.vault.getFileByPath(tplPath);
+        if (local && local.folds && local.folds.length && file) {
+          const text = await this.app.vault.read(file);
+          if (local.lines === foldLineCount(text)) e = this.entryFrom(local, text);
+        }
+      }
+      if (!e || !e.f || !e.f.length) return;
+      this.store[notePath] = { t: Date.now(), n: 0, c: 1, f: e.f.map((x) => (x.p ? { p: 1 } : { l: -1, b: x.b, x: x.x })) };
+      this.saveSoon();
+    } catch (err) {
+      console.warn("Notion-style Kanban: template folds", err);
+    }
+  }
+
+  // a copy of a note (same text) gets the same folds
+  copyExact(fromPath, toPath) {
+    const e = this.store[fromPath];
+    if (!e || !e.f || !e.f.length) return;
+    this.store[toPath] = Object.assign({}, e, { t: Date.now() });
+    this.saveSoon();
+  }
+}
+
 class NotionStyleKanbanPlugin extends obsidian.Plugin {
   // ----- display titles -----
 
@@ -10712,7 +10979,10 @@ class NotionStyleKanbanPlugin extends obsidian.Plugin {
     const fresh = (await this.loadData()) || {};
     const localInbox = this.settings.inbox;
     const names = this.settings.mentionNames;
+    const localFolds = this.settings.folds;
     Object.assign(this.settings, fresh);
+    this.settings.folds = mergeFolds(localFolds, fresh.folds);
+    if (JSON.stringify(this.settings.folds) !== JSON.stringify(fresh.folds || {}) && this.folds) this.folds.saveSoon();
     this.settings.inbox = mergeInbox(localInbox, fresh.inbox);
     if (this.reminders && this.settings.mentionNames !== names) this.reminders.scanAll();
     if (this.reminders) this.reminders.refreshViews();
@@ -10725,6 +10995,8 @@ class NotionStyleKanbanPlugin extends obsidian.Plugin {
     APP = this.app;
     this.settings = Object.assign({ recentIcons: [], savedIcons: [], pickerTab: null }, (await this.loadData()) || {});
     this.settings.recentIcons = this.settings.recentIcons.slice(0, RECENT_LIMIT);
+    this.folds = new FoldSync(this);
+    this.folds.load();
     this.registerHoverLinkSource(HOVER_SOURCE, { display: "Notion-style Kanban", defaultMod: true });
 
     this.schemas = new PropertySchemas(this);
