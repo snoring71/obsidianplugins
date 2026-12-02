@@ -6220,6 +6220,7 @@ function scanHeadings(lines) {
   const out = new Array(n).fill(0);
   const heads = new Array(n).fill(false);
   const kind = new Array(n).fill("x");
+  const cut = {}; // heading line -> the line whose Shift+Tab took the rest of its section out
   const base = new Array(n).fill(0);
   const avail = new Array(n).fill(0);
   let any = false;
@@ -6245,7 +6246,7 @@ function scanHeadings(lines) {
     if (h) {
       while (stack.length && stack[stack.length - 1].level >= h.level) stack.pop();
       const eff = top() + h.own;
-      stack.push({ level: h.level, eff });
+      stack.push({ level: h.level, eff, line: i });
       out[i] = eff;
       heads[i] = true;
       kind[i] = "h";
@@ -6263,12 +6264,12 @@ function scanHeadings(lines) {
     for (let k = 0; k < -v; k++) {
       const e = top();
       if (!e) break;
-      while (stack.length && stack[stack.length - 1].eff >= e) stack.pop();
+      while (stack.length && stack[stack.length - 1].eff >= e) cut[stack.pop().line] = i;
     }
     out[i] = top() + Math.max(v, 0);
     if (out[i]) any = true;
   }
-  return { indent: out, heads, kind, base, avail, any };
+  return { indent: out, heads, kind, base, avail, any, cut };
 }
 
 function headingIndentSignature(map) {
@@ -6575,10 +6576,35 @@ class HeadingIndent {
       if (self.suggestOpen()) return false;
       return self.apply(view, dir);
     };
+    // Folding a heading stops at the first line taken out of it with Shift+Tab
+    // (Obsidian would otherwise fold down to the next heading of the same level).
+    const extra = [];
+    try {
+      const { foldService } = require("@codemirror/language");
+      const scans = new WeakMap();
+      const scanOf = (doc) => {
+        let r = scans.get(doc);
+        if (!r) { const text = doc.toString();
+          r = text.indexOf("%%indent:-") >= 0 ? scanHeadings(text.split("\n")) : { heads: [], cut: {} }; scans.set(doc, r); }
+        return r;
+      };
+      extra.push(Prec.high(foldService.of((state, from) => {
+        const doc = state.doc;
+        const line = doc.lineAt(from);
+        const i = line.number - 1;
+        if (!HEADING_LINE_RE.test(line.text)) return null;
+        const r = scanOf(doc);
+        if (!r.heads[i] || r.cut[i] === undefined) return null;
+        let end = r.cut[i] - 1;
+        while (end > i && !/\S/.test(doc.line(end + 1).text)) end--;
+        if (end <= i) return null;
+        return { from: line.to, to: doc.line(end + 1).to };
+      })));
+    } catch (e) { /* folding stays Obsidian's */ }
     const keys = Prec.high(keymap.of([
       { key: "Tab", run: run(1), shift: run(-1) },
     ]));
-    return [plugin, keys];
+    return [plugin, keys, ...extra];
   }
 
   postProcess(el, ctx) {
