@@ -1,4 +1,4 @@
-# Notion-style buttons (0.15.0)
+# Notion-style buttons (0.33.0)
 
 Notion buttons don't survive the import (the API reports them only as "unknown block"), so the plugin adds its own. A button is a `notion-button` code block in a note. You rarely need to write one by hand.
 
@@ -8,6 +8,11 @@ Notion buttons don't survive the import (the API reports them only as "unknown b
 - Pick one of the ready-made buttons (your Notion Button Automation Library) or one of **My buttons**, and it's inserted at the cursor.
 - Or pick **New button…** to build one: give it a name and icon, then **Add action** for each step, like Notion's "When button is clicked / Do" editor. Turn on **Save to My buttons** to reuse it on other pages. My buttons are saved in the plugin's `data.json` (`buttonLibrary`); remove one with the bin icon in the picker.
 - Hover a button and click the gear beside it to edit it with the same editor.
+- To change a button in the Insert button list itself, click the pencil on its row. This opens the same editor; **Save** updates the list entry.
+  - **My buttons** are updated in place in `data.json` (`buttonLibrary`).
+  - **Ready-made buttons** keep your version in `data.json` (`buttonOverrides`, keyed by the button's original name) and show an **Edited** badge. Open it again and choose **Reset to default** to go back to the built-in version. Saving it unchanged doesn't count as an edit.
+  - Edits only change what gets inserted from now on. Buttons already on pages (and in templates) keep their own settings; use the gear on those.
+  - The **Add sub-task to current note** and **Move current sub-task…** commands use your edited version of those two ready-made buttons.
 
 ## Ready-made buttons
 

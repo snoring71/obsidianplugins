@@ -758,6 +758,10 @@ body.nk-comments-on .markdown-source-view.is-live-preview .cm-embed-block.cm-cal
 .nk-button-suggestion-badge { font-size: var(--font-ui-smaller); color: var(--text-faint); }
 .nk-button-suggestion-del { opacity: 0.6; }
 .nk-button-suggestion-del:hover { opacity: 1; color: var(--text-error); }
+.nk-button-suggestion-edit { opacity: 0.6; }
+.nk-button-suggestion-edit:hover { opacity: 1; }
+.nk-bb-note { font-size: var(--font-ui-smaller); color: var(--text-muted); margin: 8px 0; }
+.nk-bb-foot .modal-button-container .nk-bb-reset { margin-right: auto; }
 
 /* button builder ("When / Do" like Notion) */
 .nk-button-builder { width: min(640px, 92vw); }
