@@ -1,4 +1,4 @@
-# Notion-style buttons (0.33.0)
+# Notion-style buttons (0.37.0)
 
 Notion buttons don't survive the import (the API reports them only as "unknown block"), so the plugin adds its own. A button is a `notion-button` code block in a note. You rarely need to write one by hand.
 
