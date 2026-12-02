@@ -3703,6 +3703,13 @@ function dedentButtonSource(src) {
   return cut ? lines.map((l) => l.slice(Math.min(cut, l.match(/^ */)[0].length))).join("\n") : lines.join("\n");
 }
 
+// a plain copy of a button without the picker's bookkeeping fields (_key, _edited)
+function cleanButton(btn) {
+  const out = JSON.parse(JSON.stringify(Object.assign({}, btn)));
+  for (const k of Object.keys(out)) if (k.startsWith("_")) delete out[k];
+  return out;
+}
+
 function buttonBlock(btn) {
   return "```notion-button\n" + buttonToYaml(btn) + "\n```\n";
 }
@@ -3767,7 +3774,7 @@ class NoteButtons {
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
         if (!file || file.extension !== "md") return false;
-        if (!checking) this.guard(() => this.runButton(normalizeButton(BUILTIN_BUTTONS[0]), file));
+        if (!checking) this.guard(() => this.runButton(normalizeButton(this.builtin(0)), file));
         return true;
       },
     });
@@ -3777,7 +3784,7 @@ class NoteButtons {
       checkCallback: (checking) => {
         const file = this.app.workspace.getActiveFile();
         if (!file || file.extension !== "md") return false;
-        if (!checking) this.guard(() => this.runButton(normalizeButton(BUILTIN_BUTTONS[1]), file));
+        if (!checking) this.guard(() => this.runButton(normalizeButton(this.builtin(1)), file));
         return true;
       },
     });
@@ -3785,17 +3792,81 @@ class NoteButtons {
 
   // ----- library -----
 
+  // Edits to ready-made buttons are kept in data.json (buttonOverrides), keyed by the
+  // button's original name, so "Reset to default" can bring back the built-in version.
+  overrides() {
+    const o = this.plugin.settings.buttonOverrides;
+    return o && typeof o === "object" && !Array.isArray(o) ? o : {};
+  }
+
+  builtin(i) {
+    return this.library().builtin[i];
+  }
+
   library() {
     const i = BUILTIN_BUTTONS.indexOf(null);
     if (i >= 0) BUILTIN_BUTTONS[i] = standardTasksButton();
+    const over = this.overrides();
+    const builtin = BUILTIN_BUTTONS.map((b) => {
+      const o = over[b.label];
+      return o && typeof o === "object" && o.label ? Object.assign({}, o, { _key: b.label, _edited: true }) : Object.assign({}, b, { _key: b.label });
+    });
     const mine = asList(this.plugin.settings.buttonLibrary).filter((b) => b && typeof b === "object" && b.label);
-    return { builtin: BUILTIN_BUTTONS, mine };
+    return { builtin, mine };
+  }
+
+  defaultBuiltin(key) {
+    return BUILTIN_BUTTONS.find((b) => b && b.label === key) || null;
+  }
+
+  async saveOverride(key, btn) {
+    const fresh = (await this.plugin.loadData()) || {};
+    const over = Object.assign({}, fresh.buttonOverrides && typeof fresh.buttonOverrides === "object" ? fresh.buttonOverrides : {});
+    const def = this.defaultBuiltin(key);
+    // saving it unchanged is the same as the default, so don't mark it edited
+    const same = btn && def && buttonBlock(normalizeButton(cleanButton(btn))) === buttonBlock(normalizeButton(cleanButton(def)));
+    if (btn && !same) over[key] = cleanButton(btn);
+    else delete over[key];
+    this.plugin.settings.buttonOverrides = over;
+    await this.plugin.saveData(Object.assign(fresh, { buttonOverrides: over }));
+  }
+
+  // replace a My button in place (keeps its spot in the list), even if it was renamed
+  async updateInLibrary(oldLabel, btn) {
+    const fresh = (await this.plugin.loadData()) || {};
+    const clean = cleanButton(btn);
+    const list = asList(fresh.buttonLibrary).filter((b) => b && (b.label === oldLabel || b.label !== clean.label));
+    const at = list.findIndex((b) => b.label === oldLabel);
+    if (at >= 0) list[at] = clean;
+    else list.push(clean);
+    this.plugin.settings.buttonLibrary = list;
+    await this.plugin.saveData(Object.assign(fresh, { buttonLibrary: list }));
+  }
+
+  // edit a button in the Insert button list with the button editor, then reopen the list
+  editSaved(it, editor) {
+    const isBuiltin = it.kind === "builtin";
+    const reopen = () => this.openPicker(editor);
+    new ButtonBuilderModal(this, it.btn, async (made) => {
+      if (isBuiltin) await this.saveOverride(it.btn._key, made);
+      else await this.updateInLibrary(it.btn.label, made);
+      new obsidian.Notice(`Saved changes to "${made.label}"`);
+      reopen();
+    }, {
+      library: isBuiltin ? "builtin" : "mine",
+      onReset: isBuiltin && it.btn._edited ? async () => {
+        await this.saveOverride(it.btn._key, null);
+        new obsidian.Notice(`"${it.btn._key}" is back to its default`);
+        reopen();
+      } : null,
+      onCancel: reopen,
+    }).open();
   }
 
   async saveToLibrary(btn) {
     const fresh = (await this.plugin.loadData()) || {};
     const list = asList(fresh.buttonLibrary).filter((b) => b && b.label !== btn.label);
-    list.push(JSON.parse(JSON.stringify(Object.assign({}, btn))));
+    list.push(cleanButton(btn));
     this.plugin.settings.buttonLibrary = list;
     await this.plugin.saveData(Object.assign(fresh, { buttonLibrary: list }));
     new obsidian.Notice(`Saved "${btn.label}" to My buttons`);
@@ -3809,7 +3880,7 @@ class NoteButtons {
   }
 
   openPicker(editor) {
-    new ButtonPickerModal(this, (btn) => {
+    new ButtonPickerModal(this, editor, (btn) => {
       if (!btn) {
         new ButtonBuilderModal(this, null, (made) => this.insertBlock(editor, made)).open();
         return;
@@ -3822,7 +3893,7 @@ class NoteButtons {
     const cur = editor.getCursor();
     const line = editor.getLine(cur.line);
     const before = line.trim() ? "\n" : "";
-    editor.replaceRange(before + buttonBlock(normalizeButton(btn)), { line: cur.line, ch: line.length });
+    editor.replaceRange(before + buttonBlock(normalizeButton(cleanButton(btn))), { line: cur.line, ch: line.length });
   }
 
   // ----- rendering -----
@@ -4226,9 +4297,10 @@ class NoteButtons {
 // ----- "Insert button": pick a ready-made button or start a new one -----
 
 class ButtonPickerModal extends obsidian.SuggestModal {
-  constructor(buttons, onPick) {
+  constructor(buttons, editor, onPick) {
     super(buttons.app);
     this.buttons = buttons;
+    this.editor = editor;
     this.onPick = onPick;
     this.setPlaceholder("Insert a button… (type to filter)");
     this.setInstructions([{ command: "↵", purpose: "insert" }, { command: "esc", purpose: "cancel" }]);
@@ -4253,8 +4325,20 @@ class ButtonPickerModal extends obsidian.SuggestModal {
     text.createDiv({ cls: "nk-button-suggestion-title", text: it.label });
     const desc = it.kind === "new" ? it.description : (it.btn.description || this.summary(it.btn));
     if (desc) text.createDiv({ cls: "nk-button-suggestion-desc", text: desc });
+    if (it.kind === "mine") el.createSpan({ cls: "nk-button-suggestion-badge", text: "My button" });
+    if (it.kind === "builtin" && it.btn._edited) el.createSpan({ cls: "nk-button-suggestion-badge", text: "Edited" });
+    if (it.kind !== "new") {
+      const edit = el.createSpan({ cls: "nk-button-suggestion-edit clickable-icon", attr: { "aria-label": "Edit button" } });
+      obsidian.setIcon(edit, "pencil");
+      const go = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.close();
+        this.buttons.editSaved(it, this.editor);
+      };
+      edit.addEventListener("click", go);
+    }
     if (it.kind === "mine") {
-      el.createSpan({ cls: "nk-button-suggestion-badge", text: "My button" });
       const del = el.createSpan({ cls: "nk-button-suggestion-del clickable-icon", attr: { "aria-label": "Remove from My buttons" } });
       obsidian.setIcon(del, "trash-2");
       del.addEventListener("click", async (ev) => {
@@ -4279,10 +4363,12 @@ class ButtonPickerModal extends obsidian.SuggestModal {
 // ----- the step builder (Notion's "When button is clicked / Do") -----
 
 class ButtonBuilderModal extends obsidian.Modal {
-  constructor(buttons, initial, onDone) {
+  constructor(buttons, initial, onDone, opts) {
     super(buttons.app);
     this.buttons = buttons;
     this.onDone = onDone;
+    this.opts = opts || {};
+    this.finished = false;
     const start = initial ? normalizeButton(JSON.parse(JSON.stringify(initial))) : { label: "", steps: [] };
     this.btn = {
       label: start.label || "",
@@ -4299,11 +4385,15 @@ class ButtonBuilderModal extends obsidian.Modal {
 
   onOpen() {
     this.modalEl.addClass("nk-button-builder");
-    this.titleEl.setText(this.editing ? "Edit button" : "New button");
+    const lib = this.opts.library;
+    this.titleEl.setText(lib === "builtin" ? "Edit ready-made button" : lib === "mine" ? "Edit My button" : this.editing ? "Edit button" : "New button");
     this.draw();
   }
 
-  onClose() { this.contentEl.empty(); }
+  onClose() {
+    this.contentEl.empty();
+    if (!this.finished && this.opts.onCancel) this.opts.onCancel();
+  }
 
   templateFiles() {
     return this.app.vault.getMarkdownFiles().filter((f) => /(^|\/)templates?\//i.test(f.path)).map((f) => f.path).sort();
@@ -4353,17 +4443,36 @@ class ButtonBuilderModal extends obsidian.Modal {
     };
 
     const foot = c.createDiv({ cls: "nk-bb-foot" });
-    new obsidian.Setting(foot)
-      .setName("Save to My buttons")
-      .setDesc("Adds it to the Insert button list so you can reuse it on other pages.")
-      .addToggle((t) => t.setValue(this.saveToLibrary).onChange((v) => { this.saveToLibrary = v; }));
+    const lib = this.opts.library;
+    if (lib) {
+      foot.createDiv({
+        cls: "nk-bb-note",
+        text: lib === "builtin"
+          ? "Changes apply to this button in the Insert button list. Buttons already on pages keep their own settings."
+          : "Changes are saved to My buttons. Buttons already on pages keep their own settings.",
+      });
+    } else {
+      new obsidian.Setting(foot)
+        .setName("Save to My buttons")
+        .setDesc("Adds it to the Insert button list so you can reuse it on other pages.")
+        .addToggle((t) => t.setValue(this.saveToLibrary).onChange((v) => { this.saveToLibrary = v; }));
+    }
     const row = foot.createDiv({ cls: "modal-button-container" });
-    const done = row.createEl("button", { cls: "mod-cta", text: this.editing ? "Done" : "Insert" });
+    if (this.opts.onReset) {
+      const reset = row.createEl("button", { cls: "nk-bb-reset", text: "Reset to default" });
+      reset.onclick = async () => {
+        this.finished = true;
+        this.close();
+        await this.opts.onReset();
+      };
+    }
+    const done = row.createEl("button", { cls: "mod-cta", text: lib ? "Save" : this.editing ? "Done" : "Insert" });
     done.onclick = async () => {
       if (!b.label.trim()) { new obsidian.Notice("Give the button a name first."); return; }
       if (!b.steps.length) { new obsidian.Notice("Add at least one action."); return; }
       const out = Object.assign({}, b, { label: b.label.trim() });
       if (this.saveToLibrary) await this.buttons.saveToLibrary(out);
+      this.finished = true;
       this.close();
       this.onDone(out);
     };
