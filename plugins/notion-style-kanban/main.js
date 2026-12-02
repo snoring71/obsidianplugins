@@ -6166,6 +6166,359 @@ function commentHiderExtension() {
   return [field];
 }
 
+// ===================== Indented headings (Tab / Shift+Tab) =====================
+//
+// Tab on a heading line indents the heading and everything under it; Shift+Tab undoes it.
+// The indent is stored as tabs right after the # marks:
+//   ### Title        not indented
+//   ### \t\tTitle    indented two levels
+// Markdown ignores that whitespace, so the line stays a real heading everywhere (folding,
+// the outline, [[Note#Title]] links, other apps). The plugin draws the indent: the heading
+// and its section (down to the next heading of the same or a higher level) move right
+// together, and a heading inside an indented section adds its own indent on top.
+
+const HEADING_INDENT_MAX = 8;
+const HEADING_LINE_RE = /^( {0,3})(#{1,6})([ \t]+|$)/;
+const FENCE_RE = /^\s*(`{3,}|~{3,})/;
+
+// Parse a heading line. own = indent levels stored on it; runFrom/runTo = the whitespace
+// after the # marks (the first character there is Markdown's separator, the rest is ours).
+function parseHeadingLine(text) {
+  const m = HEADING_LINE_RE.exec(text);
+  if (!m) return null;
+  const runFrom = m[1].length + m[2].length;
+  const run = m[3];
+  const own = run.length > 1 ? (run.slice(1).match(/\t/g) || []).length : 0;
+  return { level: m[2].length, own, runFrom, runTo: runFrom + run.length, run };
+}
+
+// Indent level for every line of a note (array of line strings), or null when nothing is indented.
+function headingIndentMap(lines) {
+  const r = scanHeadings(lines);
+  if (!r.any) return null;
+  r.indent.heads = r.heads;
+  return r.indent;
+}
+
+// Walk a note once: which lines are real headings (not in frontmatter or a code block), and
+// each line's indent.
+function scanHeadings(lines) {
+  const out = new Array(lines.length).fill(0);
+  const heads = new Array(lines.length).fill(false);
+  let any = false;
+  let i = 0;
+  if (lines.length && /^---\s*$/.test(lines[0])) {
+    for (i = 1; i < lines.length; i++) if (/^(---|\.\.\.)\s*$/.test(lines[i])) { i++; break; }
+  }
+  const stack = []; // { level, eff }
+  let fence = null;
+  for (; i < lines.length; i++) {
+    const text = lines[i];
+    const cur = stack.length ? stack[stack.length - 1].eff : 0;
+    if (fence) {
+      out[i] = cur;
+      const f = FENCE_RE.exec(text);
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && text.trim() === f[1]) fence = null;
+      continue;
+    }
+    const f = FENCE_RE.exec(text);
+    if (f) { fence = f[1]; out[i] = cur; continue; }
+    const h = parseHeadingLine(text);
+    if (!h) { out[i] = cur; continue; }
+    while (stack.length && stack[stack.length - 1].level >= h.level) stack.pop();
+    const eff = (stack.length ? stack[stack.length - 1].eff : 0) + h.own;
+    stack.push({ level: h.level, eff });
+    out[i] = eff;
+    heads[i] = true;
+    if (eff) any = true;
+  }
+  return { indent: out, heads, any };
+}
+
+function headingIndentSignature(map) {
+  return map ? map.join(",") : "";
+}
+
+// The changes that indent (dir 1) or outdent (dir -1) every heading line touched by the
+// selection. Returns null when the selection touches no heading (Tab then works as usual).
+function headingIndentChanges(state, dir) {
+  const doc = state.doc;
+  const heads = scanHeadings(doc.toString().split("\n")).heads;
+  const seen = new Set();
+  const changes = [];
+  let headings = 0;
+  for (const r of state.selection.ranges) {
+    const first = doc.lineAt(r.from).number;
+    let last = doc.lineAt(r.to).number;
+    // a selection that ends at the very start of a line doesn't include that line
+    if (last > first && doc.line(last).from === r.to) last--;
+    for (let n = first; n <= last; n++) {
+      if (seen.has(n)) continue;
+      seen.add(n);
+      if (!heads[n - 1]) continue;
+      const line = doc.line(n);
+      const h = parseHeadingLine(line.text);
+      if (!h) continue;
+      headings++;
+      if (dir > 0) {
+        if (h.own >= HEADING_INDENT_MAX) continue;
+        changes.push(h.run.length ? { from: line.from + h.runTo, insert: "\t" } : { from: line.from + h.runTo, insert: " \t" });
+      } else {
+        if (!h.own) continue;
+        const idx = h.run.lastIndexOf("\t");
+        if (idx < 1) continue;
+        changes.push({ from: line.from + h.runFrom + idx, to: line.from + h.runFrom + idx + 1 });
+      }
+    }
+  }
+  if (!headings) return null;
+  return changes;
+}
+
+class HeadingIndent {
+  constructor(plugin) {
+    this.plugin = plugin;
+    this.app = plugin.app;
+    this.signatures = new Map(); // file path -> indent signature last drawn in Reading view
+  }
+
+  load() {
+    const p = this.plugin;
+    p.registerEditorExtension(this.editorExtension());
+    p.registerMarkdownPostProcessor((el, ctx) => this.postProcess(el, ctx));
+    // Reading view only re-renders the sections that changed, so when an indent changes,
+    // redraw the whole note there so the content under the heading follows.
+    p.registerEvent(this.app.metadataCache.on("changed", (file, data) => this.onFileChanged(file, data)));
+    p.addCommand({
+      id: "indent-heading",
+      name: "Indent heading and its content",
+      editorCheckCallback: (checking, editor) => this.runCommand(checking, editor, 1),
+    });
+    p.addCommand({
+      id: "outdent-heading",
+      name: "Outdent heading and its content",
+      editorCheckCallback: (checking, editor) => this.runCommand(checking, editor, -1),
+    });
+    this.patchListCommands();
+  }
+
+  // Obsidian's own Indent/Unindent list commands (the buttons on the phone and iPad toolbar,
+  // where there may be no Tab key) also work on headings.
+  patchListCommands() {
+    const cmds = this.app.commands && this.app.commands.commands;
+    if (!cmds) return;
+    for (const [id, dir] of [["editor:indent-list", 1], ["editor:unindent-list", -1]]) {
+      const cmd = cmds[id];
+      if (!cmd) continue;
+      for (const key of ["editorCallback", "editorCheckCallback", "callback", "checkCallback"]) {
+        const orig = cmd[key];
+        if (typeof orig !== "function") continue;
+        const self = this;
+        const wrapped = function (...args) {
+          try {
+            const view = self.activeCmView();
+            const checking = key.indexOf("Check") >= 0 ? !!args[0] : false;
+            if (view && headingIndentChanges(view.state, dir)) {
+              if (!checking) self.apply(view, dir);
+              return true;
+            }
+          } catch (e) { /* fall back to Obsidian's own */ }
+          return orig.apply(this, args);
+        };
+        cmd[key] = wrapped;
+        this.plugin.register(() => { if (cmd[key] === wrapped) cmd[key] = orig; });
+        break;
+      }
+    }
+  }
+
+  activeCmView() {
+    const mv = this.app.workspace.getActiveViewOfType(obsidian.MarkdownView);
+    return (mv && mv.editor && mv.editor.cm) || null;
+  }
+
+  runCommand(checking, editor, dir) {
+    const view = editor && editor.cm;
+    if (!view || !headingIndentChanges(view.state, dir)) return false;
+    if (!checking) this.apply(view, dir);
+    return true;
+  }
+
+  apply(view, dir) {
+    const changes = headingIndentChanges(view.state, dir);
+    if (changes === null) return false;
+    if (changes.length) view.dispatch({ changes, userEvent: dir > 0 ? "input.indent" : "delete.dedent", scrollIntoView: true });
+    return true;
+  }
+
+  suggestOpen() {
+    const mgr = this.app.workspace.editorSuggest;
+    return !!(mgr && mgr.currentSuggest);
+  }
+
+  editorExtension() {
+    let cmView, cmState;
+    try {
+      cmView = require("@codemirror/view");
+      cmState = require("@codemirror/state");
+    } catch (e) {
+      return [];
+    }
+    const { ViewPlugin, Decoration, EditorView, keymap } = cmView;
+    const { Prec, RangeSetBuilder } = cmState;
+    const self = this;
+    const isLive = (state) => {
+      try { return obsidian.editorLivePreviewField ? !!state.field(obsidian.editorLivePreviewField, false) : true; } catch (e) { return true; }
+    };
+    const lineDecos = new Map();
+    const lineDeco = (n) => {
+      if (!lineDecos.has(n)) lineDecos.set(n, Decoration.line({ attributes: { class: "nk-hi-line", style: "--nk-hi:" + n } }));
+      return lineDecos.get(n);
+    };
+    const hide = Decoration.replace({});
+    const linesOf = (doc) => {
+      const lines = [];
+      for (const it = doc.iterLines(); !it.next().done;) lines.push(it.value);
+      return lines;
+    };
+
+    const plugin = ViewPlugin.fromClass(class {
+      constructor(view) {
+        this.live = isLive(view.state);
+        this.map = headingIndentMap(linesOf(view.state.doc));
+        this.build(view);
+        this.marked = new Set();
+        this.syncBlocks(view);
+      }
+      update(u) {
+        const live = isLive(u.state);
+        const changed = u.docChanged || live !== this.live;
+        if (u.docChanged) this.map = headingIndentMap(linesOf(u.state.doc));
+        this.live = live;
+        if (changed) this.build(u.view);
+        if (changed || u.viewportChanged || u.geometryChanged) this.syncBlocks(u.view);
+      }
+      build(view) {
+        const state = view.state;
+        if (!this.live || !this.map) {
+          this.decorations = Decoration.none;
+          this.hidden = Decoration.none;
+          return;
+        }
+        const doc = state.doc;
+        const b = new RangeSetBuilder();
+        const hb = new RangeSetBuilder();
+        for (let i = 0; i < this.map.length && i < doc.lines; i++) {
+          const n = this.map[i];
+          const line = doc.line(i + 1);
+          const h = this.map.heads[i] ? parseHeadingLine(line.text) : null;
+          if (n) b.add(line.from, line.from, lineDeco(n));
+          // hide the stored tabs after the # marks (the margin shows the indent instead)
+          if (h && h.own && h.runTo - h.runFrom > 1) {
+            const from = line.from + h.runFrom + 1;
+            const to = line.from + h.runTo;
+            b.add(from, to, hide);
+            hb.add(from, to, hide);
+          }
+        }
+        this.decorations = b.finish();
+        this.hidden = hb.finish();
+      }
+      // Rendered blocks (buttons, callouts, tables, embeds) aren't text lines, so move them by hand.
+      syncBlocks(view) {
+        view.requestMeasure({
+          key: this,
+          read: () => {
+            const out = [];
+            const map = this.live ? this.map : null;
+            for (const el of Array.from(view.contentDOM.children)) {
+              if (el.classList.contains("cm-line")) continue;
+              let n = 0;
+              if (map) {
+                try {
+                  const pos = view.posAtDOM(el, 0);
+                  const ln = view.state.doc.lineAt(Math.min(pos, view.state.doc.length)).number;
+                  n = map[ln - 1] || 0;
+                } catch (e) { n = 0; }
+              }
+              if (n || this.marked.has(el)) out.push([el, n]);
+            }
+            return out;
+          },
+          write: (out) => {
+            for (const [el, n] of out) {
+              if (n) {
+                el.style.setProperty("--nk-hi", String(n));
+                el.classList.add("nk-hi-block");
+                this.marked.add(el);
+              } else {
+                el.style.removeProperty("--nk-hi");
+                el.classList.remove("nk-hi-block");
+                this.marked.delete(el);
+              }
+            }
+            for (const el of Array.from(this.marked)) if (!el.isConnected) this.marked.delete(el);
+          },
+        });
+      }
+    }, {
+      decorations: (v) => v.decorations,
+      provide: (pl) => EditorView.atomicRanges.of((view) => {
+        const v = view.plugin(pl);
+        return (v && v.hidden) || Decoration.none;
+      }),
+    });
+
+    const run = (dir) => (view) => {
+      if (self.suggestOpen()) return false;
+      return self.apply(view, dir);
+    };
+    const keys = Prec.high(keymap.of([
+      { key: "Tab", run: run(1), shift: run(-1) },
+    ]));
+    return [plugin, keys];
+  }
+
+  postProcess(el, ctx) {
+    let info = null;
+    try { info = ctx.getSectionInfo(el); } catch (e) { info = null; }
+    if (!info || !info.text) return;
+    const lines = info.text.split("\n");
+    const map = headingIndentMap(lines);
+    if (ctx.sourcePath) this.signatures.set(ctx.sourcePath, headingIndentSignature(map));
+    const n = map ? map[info.lineStart] || 0 : 0;
+    if (n) {
+      el.classList.add("nk-hi-block");
+      el.style.setProperty("--nk-hi", String(n));
+    }
+    // a heading's stored tabs would show as a gap before the title text
+    if (map) {
+      for (const h of el.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+        const first = h.firstChild;
+        if (first && first.nodeType === 3) first.nodeValue = first.nodeValue.replace(/^[ \t]+/, "");
+      }
+    }
+  }
+
+  async onFileChanged(file, data) {
+    if (!file || file.extension !== "md") return;
+    const views = [];
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      const v = leaf.view;
+      if (v instanceof obsidian.MarkdownView && v.file === file && typeof v.getMode === "function" && v.getMode() === "preview") views.push(v);
+    });
+    const known = this.signatures.get(file.path);
+    let sig;
+    try { sig = headingIndentSignature(headingIndentMap((data != null ? data : await this.app.vault.cachedRead(file)).split("\n"))); } catch (e) { return; }
+    if (known === undefined) { this.signatures.set(file.path, sig); return; }
+    if (sig === known) return;
+    this.signatures.set(file.path, sig);
+    for (const v of views) {
+      try { v.previewMode.rerender(true); } catch (e) { /* ignore */ }
+    }
+  }
+}
+
 // ===================== Dates, reminders, the @ menu and smarter link search =====================
 //
 // Date mentions are stored in the note as plain text so they read fine anywhere:
@@ -10260,6 +10613,9 @@ class NotionStyleKanbanPlugin extends obsidian.Plugin {
     this.register(() => this.comments.unload());
     this.addSettingTab(new CommentSettingTab(this.app, this));
     this.registerEditorExtension(commentHiderExtension());
+
+    this.headingIndent = new HeadingIndent(this);
+    this.headingIndent.load();
 
     this.relations = new RelationSections(this);
     this.relations.load();
