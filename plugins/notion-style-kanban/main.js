@@ -7558,6 +7558,7 @@ class LinkIcons {
         return /link/i.test(name);
       } catch (e) { return true; }
     };
+    const boldMark = Decoration.mark({ class: "nk-link-bold" });
     const build = (view) => {
       if (!self.enabled() || !isLive(view.state)) return Decoration.none;
       const state = view.state;
@@ -7570,6 +7571,7 @@ class LinkIcons {
         const icon = self.iconFor(linkpath, src);
         if (!icon) return;
         decos.push(Decoration.widget({ widget: new IconWidget(icon, linkpath, src), side: -1 }).range(a));
+        decos.push(boldMark.range(a, b));
       };
       for (const { from, to } of view.visibleRanges) {
         const text = state.doc.sliceString(from, to);
@@ -7588,7 +7590,7 @@ class LinkIcons {
           add(a, a + m[0].length, safeDecode(url));
         }
       }
-      return Decoration.set(decos.sort((x, y) => x.from - y.from), true);
+      return Decoration.set(decos, true);
     };
     return [ViewPlugin.fromClass(class {
       constructor(view) { this.decorations = build(view); }
