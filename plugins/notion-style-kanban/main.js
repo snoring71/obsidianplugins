@@ -2259,13 +2259,69 @@ class NoteIconHeader {
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
       const t = leaf.tabHeaderInnerTitleEl;
       if (t && leaf.view && leaf.view.file) t.setText(leaf.view.file.basename);
+      this.clearTabIcon(leaf);
     }
+    document.querySelectorAll(".nk-vh-icon").forEach((e) => e.remove());
+  }
+
+  // ---------- page icon in the tab header (and the phone's view header) ----------
+
+  leafFile(leaf) {
+    if (leaf.view && leaf.view.file) return leaf.view.file;
+    // tabs that haven't loaded yet (restored at startup) only know their path
+    const st = leaf.getViewState ? leaf.getViewState() : null;
+    const path = st && st.state && st.state.file;
+    const f = path ? this.app.vault.getAbstractFileByPath(path) : null;
+    return f instanceof obsidian.TFile ? f : null;
+  }
+
+  clearTabIcon(leaf) {
+    const el = leaf.tabHeaderInnerIconEl;
+    if (!el || !el.hasClass("nk-tab-has-icon")) return;
+    el.removeClass("nk-tab-has-icon");
+    delete el.dataset.nkIcon;
+    el.empty();
+    try { obsidian.setIcon(el, leaf.view && leaf.view.getIcon ? leaf.view.getIcon() : "lucide-file"); } catch (e) {}
+  }
+
+  renderTabIcon(leaf, file) {
+    const el = leaf.tabHeaderInnerIconEl;
+    const fm = file ? ((this.app.metadataCache.getFileCache(file) || {}).frontmatter || {}) : {};
+    const value = asString(fm.icon).trim();
+    if (el) {
+      if (!value) this.clearTabIcon(leaf);
+      // Obsidian redraws its own icon on some header updates, which removes our .nk-tab-icon
+      else if (el.dataset.nkIcon !== value || !el.querySelector(":scope > .nk-tab-icon")) {
+        el.empty();
+        el.addClass("nk-tab-has-icon");
+        el.dataset.nkIcon = value;
+        const span = el.createSpan({ cls: "nk-tab-icon" });
+        if (!renderIconValue(span, value)) this.clearTabIcon(leaf);
+      }
+    }
+    // phones have no tab bar: show it before the title in the view header instead
+    if (!obsidian.Platform.isPhone || !leaf.view || !leaf.view.containerEl) return;
+    const titleEl = leaf.view.containerEl.querySelector(".view-header-title");
+    if (!titleEl || !titleEl.parentElement) return;
+    let slot = titleEl.parentElement.querySelector(":scope > .nk-vh-icon");
+    if (!value) { if (slot) slot.remove(); return; }
+    if (!slot) {
+      slot = createSpan({ cls: "nk-vh-icon" });
+      titleEl.parentElement.insertBefore(slot, titleEl);
+    }
+    if (slot.dataset.nkIcon === value && slot.childNodes.length) return;
+    slot.empty();
+    slot.className = "nk-vh-icon";
+    slot.style.color = "";
+    slot.dataset.nkIcon = value;
+    if (!renderIconValue(slot, value)) slot.remove();
   }
 
   refreshAll() {
     if (this.observer) this.observer.disconnect();
     for (const leaf of this.app.workspace.getLeavesOfType("markdown")) {
       const view = leaf.view;
+      this.renderTabIcon(leaf, this.leafFile(leaf));
       if (!view || !view.file || !view.containerEl) continue;
       this.renderInView(view);
       // the tab shows the display title too (Obsidian resets it on rename; this runs again after)
