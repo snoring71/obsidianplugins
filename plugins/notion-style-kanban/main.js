@@ -5928,7 +5928,10 @@ class CommentsPanel {
       const body = main.createDiv({ cls: "nk-comment-body markdown-rendered" });
       const showBody = () => {
         body.empty();
-        obsidian.MarkdownRenderer.render(this.app, c.text, body, file.path, comp).then(() => this.linkNotionMentions(body, file));
+        obsidian.MarkdownRenderer.render(this.app, c.text, body, file.path, comp).then(() => {
+          this.linkNotionMentions(body, file);
+          if (this.plugin.linkIcons) this.plugin.linkIcons.postProcess(body, { sourcePath: file.path });
+        });
       };
       showBody();
       edit.onclick = (ev) => {
@@ -7436,6 +7439,167 @@ function convertImportedDates(text) {
     });
   }).join("\n");
   return { text: head + body, count: n };
+}
+
+// ---------- page icons before links (like Notion page mentions) ----------
+
+function createLinkIcon(value) {
+  const el = createSpan({ cls: "nk-link-icon" });
+  if (!renderIconValue(el, value)) return null;
+  el.setAttr("aria-hidden", "true");
+  return el;
+}
+
+const WIKI_LINK_RE = () => /(!?)\[\[([^\[\]|\n]*?)(?:\|[^\[\]\n]*)?\]\]/g;
+const MD_LINK_RE = () => /(!?)\[([^\[\]\n]*)\]\((<[^>\n]+>|[^()\s]+)\)/g;
+
+class LinkIcons {
+  constructor(plugin) {
+    this.plugin = plugin;
+    this.app = plugin.app;
+  }
+
+  enabled() { return this.plugin.settings.linkIcons !== false; }
+
+  load() {
+    const p = this.plugin;
+    p.registerMarkdownPostProcessor((el, ctx) => this.postProcess(el, ctx));
+    p.registerEditorExtension(this.editorExtension());
+    // an icon changed: redraw links in open editors
+    p.registerEvent(this.app.metadataCache.on("changed", (file, data, cache) => {
+      const icon = asString(cache && cache.frontmatter && cache.frontmatter.icon).trim();
+      const key = file.path;
+      const old = this.known.get(key);
+      if (old === undefined || old === icon) return;
+      this.known.set(key, icon);
+      this.refreshEditors();
+    }));
+    p.registerEvent(this.app.vault.on("rename", () => this.refreshEditors()));
+  }
+
+  get known() { return this._known || (this._known = new Map()); }
+
+  iconFor(linkpath, sourcePath) {
+    const path = String(linkpath || "").split("|")[0].split("#")[0].trim();
+    if (!path) return "";
+    const f = this.app.metadataCache.getFirstLinkpathDest(path, sourcePath || "");
+    if (!(f instanceof obsidian.TFile)) return "";
+    const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter;
+    const icon = fm ? asString(fm.icon).trim() : "";
+    this.known.set(f.path, icon);
+    return icon;
+  }
+
+  refreshEditors() {
+    if (!this.refreshEffect) return;
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      const cm = leaf.view && leaf.view.editor && leaf.view.editor.cm;
+      if (cm && cm.dispatch) try { cm.dispatch({ effects: this.refreshEffect.of(null) }); } catch (e) { /* closed */ }
+    });
+  }
+
+  // Reading view (and anything rendered as markdown): the icon goes inside the link, first.
+  postProcess(el, ctx) {
+    if (!this.enabled()) return;
+    el.querySelectorAll("a.internal-link").forEach((a) => {
+      if (a.querySelector(".nk-link-icon") || a.closest(".nk-no-link-icon")) return;
+      const dest = a.getAttribute("data-href") || a.getAttribute("href") || "";
+      const icon = this.iconFor(safeDecode(dest), ctx && ctx.sourcePath);
+      if (!icon) return;
+      const ic = createLinkIcon(icon);
+      if (ic) { a.prepend(ic); a.addClass("nk-has-link-icon"); }
+    });
+  }
+
+  // Live Preview: a small widget right before each link whose note has an icon.
+  editorExtension() {
+    let cmView, cmState, cmLang;
+    try {
+      cmView = require("@codemirror/view");
+      cmState = require("@codemirror/state");
+    } catch (e) { return []; }
+    try { cmLang = require("@codemirror/language"); } catch (e) { cmLang = null; }
+    const { ViewPlugin, Decoration, WidgetType } = cmView;
+    const self = this;
+    this.refreshEffect = cmState.StateEffect.define();
+    const refresh = this.refreshEffect;
+    const isLive = (state) => {
+      try { return obsidian.editorLivePreviewField ? !!state.field(obsidian.editorLivePreviewField, false) : true; } catch (e) { return true; }
+    };
+    const sourceOf = (state) => {
+      try {
+        const info = obsidian.editorInfoField ? state.field(obsidian.editorInfoField, false) : null;
+        return (info && info.file && info.file.path) || "";
+      } catch (e) { return ""; }
+    };
+    class IconWidget extends WidgetType {
+      constructor(icon, linkpath, sourcePath) { super(); this.icon = icon; this.linkpath = linkpath; this.sourcePath = sourcePath; }
+      eq(o) { return o.icon === this.icon && o.linkpath === this.linkpath; }
+      toDOM() {
+        const el = createLinkIcon(this.icon) || createSpan({ cls: "nk-link-icon" });
+        el.addClass("nk-link-icon-lp");
+        el.addEventListener("mousedown", (e) => { e.preventDefault(); e.stopPropagation(); });
+        el.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          self.app.workspace.openLinkText(this.linkpath, this.sourcePath, obsidian.Keymap.isModEvent(e));
+        });
+        return el;
+      }
+      ignoreEvent() { return true; }
+    }
+    // is the link at pos real markdown (not inside code, math or a comment)?
+    const parsedAsLink = (state, pos) => {
+      if (!cmLang || !cmLang.syntaxTree) return true;
+      try {
+        const node = cmLang.syntaxTree(state).resolveInner(pos + 1, 1);
+        const name = node ? String(node.name || node.type && node.type.name || "") : "";
+        if (/code|frontmatter|math|comment/i.test(name)) return false;
+        return /link/i.test(name);
+      } catch (e) { return true; }
+    };
+    const boldMark = Decoration.mark({ class: "nk-link-bold" });
+    const build = (view) => {
+      if (!self.enabled() || !isLive(view.state)) return Decoration.none;
+      const state = view.state;
+      const src = sourceOf(state);
+      const sel = state.selection.ranges;
+      const decos = [];
+      const add = (a, b, linkpath) => {
+        if (sel.some((r) => r.from <= b && r.to >= a)) return; // showing the raw source
+        if (!parsedAsLink(state, a)) return;
+        const icon = self.iconFor(linkpath, src);
+        if (!icon) return;
+        decos.push(Decoration.widget({ widget: new IconWidget(icon, linkpath, src), side: -1 }).range(a));
+        decos.push(boldMark.range(a, b));
+      };
+      for (const { from, to } of view.visibleRanges) {
+        const text = state.doc.sliceString(from, to);
+        let m, re = WIKI_LINK_RE();
+        while ((m = re.exec(text))) {
+          if (m[1]) continue; // ![[embed]]
+          const a = from + m.index;
+          add(a, a + m[0].length, m[2]);
+        }
+        re = MD_LINK_RE();
+        while ((m = re.exec(text))) {
+          if (m[1]) continue;
+          const url = m[3].replace(/^<|>$/g, "");
+          if (/^[a-z][a-z0-9+.-]*:/i.test(url)) continue; // https:, mailto:, obsidian: …
+          const a = from + m.index;
+          add(a, a + m[0].length, safeDecode(url));
+        }
+      }
+      return Decoration.set(decos, true);
+    };
+    return [ViewPlugin.fromClass(class {
+      constructor(view) { this.decorations = build(view); }
+      update(u) {
+        if (u.docChanged || u.viewportChanged || u.selectionSet || isLive(u.startState) !== isLive(u.state)
+          || u.transactions.some((t) => t.effects.some((e) => e.is(refresh)))) this.decorations = build(u.view);
+      }
+    }, { decorations: (v) => v.decorations })];
+  }
 }
 
 // ---------- reminders: index, firing, inbox ----------
@@ -8979,6 +9143,15 @@ class CommentSettingTab extends obsidian.PluginSettingTab {
       .setName("Smarter [[ link suggestions")
       .setDesc("Match words in any order, and list the best matches first, newest first among equals. Turn off to use Obsidian's own suggestions.")
       .addToggle((t) => t.setValue(st.smartLinks !== false).onChange((v) => { st.smartLinks = v; save(); }));
+    new obsidian.Setting(containerEl)
+      .setName("Page icons before links")
+      .setDesc("Show the linked note's icon to the left of the link text, like a Notion page mention.")
+      .addToggle((t) => t.setValue(st.linkIcons !== false).onChange((v) => {
+        st.linkIcons = v;
+        save();
+        this.plugin.linkIcons.refreshEditors();
+        this.app.workspace.iterateAllLeaves((leaf) => { if (leaf.view && leaf.view.previewMode) leaf.view.previewMode.rerender(true); });
+      }));
     new obsidian.Setting(containerEl)
       .setName("Desktop notifications")
       .setDesc("Show a system notification when a reminder is due, as well as a notice inside Obsidian.")
@@ -11040,6 +11213,9 @@ class NotionStyleKanbanPlugin extends obsidian.Plugin {
 
     this.headingIndent = new HeadingIndent(this);
     this.headingIndent.load();
+
+    this.linkIcons = new LinkIcons(this);
+    this.linkIcons.load();
 
     this.relations = new RelationSections(this);
     this.relations.load();
