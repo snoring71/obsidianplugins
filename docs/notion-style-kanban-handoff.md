@@ -161,6 +161,10 @@ Any property holding a list of links (Completed Tasks, Parent task, Blocked byâ€
 
 0.37.0: Sub-task <-> Parent task is two-way too. Setting, changing or clearing a page's Parent task in the properties list adds it to (or removes it from) the parent's Sub-task list, and takes it off the old parent's list. Adding a page straight to a Sub-task list sets that page's Parent task to this page (a page has one parent, so it leaves its old parent's Sub-task list). "Move to Completed Tasks" already clears Parent task and Sub-task together, so it is unaffected. The repair command now covers Sub-task / Parent task as well; it fills an empty Parent task but never replaces an existing one.
 
+0.39.0: tabs show the page's `icon` property to the left of the title, like Notion (Lucide, Notion-style, emoji or image icons; tabs restored at startup too). Notes without an icon keep Obsidian's default. Phones have no tab bar, so the icon sits before the title in the note's top header instead; iPad uses the tab bar.
+
+0.40.0: tabs showing a base read "Base name | View name" (e.g. "RM Tasks | Overview"), like Notion, and update when the view changes.
+
 ## View zoom (0.29.0)
 
 Obsidian's iPad and iPhone apps have no page zoom, so wide boards need sideways scrolling. Every `notion-kanban` and `notion-table` view has a small âˆ’ / % / + control in its bottom-right corner; tapping the percentage resets to 100%. On touch screens a two-finger pinch on the board zooms too, keeping the spot between the fingers in place. Commands: "Zoom in on / Zoom out of / Reset zoom of this board or table view".
