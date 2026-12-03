@@ -3287,6 +3287,10 @@ class ViewTabsBar {
   unload() {
     if (this.observer) this.observer.disconnect();
     document.querySelectorAll(".nk-view-tabs").forEach((e) => e.remove());
+    for (const leaf of this.app.workspace.getLeavesOfType("bases")) {
+      const t = leaf.tabHeaderInnerTitleEl;
+      if (t && leaf.view && leaf.view.file) t.setText(leaf.view.file.basename);
+    }
   }
 
   settings() {
@@ -3325,6 +3329,11 @@ class ViewTabsBar {
     let state = {};
     try { state = (leaf.getViewState() || {}).state || {}; } catch (e) {}
     const current = state.viewName || (views[0] && views[0].name) || "";
+    // tab title like Notion: "Base name | View name"
+    const tabTitle = leaf.tabHeaderInnerTitleEl;
+    const wantTitle = current ? `${file.basename} | ${current}` : file.basename;
+    if (tabTitle && tabTitle.textContent !== wantTitle) tabTitle.setText(wantTitle);
+    if (leaf.tabHeaderEl) leaf.tabHeaderEl.setAttr("aria-label", wantTitle);
     const conf = this.settings();
     const hidden = new Set((conf[file.path] && conf[file.path].hidden) || []);
     const db = this.plugin.templates ? this.plugin.templates.dbForBase(file) : null;

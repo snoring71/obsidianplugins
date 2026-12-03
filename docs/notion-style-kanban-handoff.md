@@ -163,6 +163,8 @@ Any property holding a list of links (Completed Tasks, Parent task, Blocked byâ€
 
 0.39.0: tabs show the page's `icon` property to the left of the title, like Notion (Lucide, Notion-style, emoji or image icons; tabs restored at startup too). Notes without an icon keep Obsidian's default. Phones have no tab bar, so the icon sits before the title in the note's top header instead; iPad uses the tab bar.
 
+0.40.0: tabs showing a base read "Base name | View name" (e.g. "RM Tasks | Overview"), like Notion, and update when the view changes.
+
 ## View zoom (0.29.0)
 
 Obsidian's iPad and iPhone apps have no page zoom, so wide boards need sideways scrolling. Every `notion-kanban` and `notion-table` view has a small âˆ’ / % / + control in its bottom-right corner; tapping the percentage resets to 100%. On touch screens a two-finger pinch on the board zooms too, keeping the spot between the fingers in place. Commands: "Zoom in on / Zoom out of / Reset zoom of this board or table view".
