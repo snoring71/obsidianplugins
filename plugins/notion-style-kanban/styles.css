@@ -1278,3 +1278,6 @@ body {
 .nk-vh-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; margin-right: 6px; width: 18px; height: 18px; }
 .nk-vh-icon svg { width: 18px; height: 18px; }
 .nk-vh-icon.nk-emoji { font-size: 16px; line-height: 1; }
+/* links that show a page icon are bold, like Notion page mentions */
+a.internal-link.nk-has-link-icon,
+.nk-link-bold, .nk-link-bold .cm-underline, .nk-link-bold .cm-hmd-internal-link { font-weight: var(--font-semibold, 600); }
