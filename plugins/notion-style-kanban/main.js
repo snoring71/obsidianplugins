@@ -8419,17 +8419,24 @@ class RelationSections {
   // The sections keep both sides in step, but a link typed straight into a property (e.g. "Task
   // Board Item" on a Notes Database page) used to change only that page. Like a Notion two-way
   // relation, adding or removing a page on either side now adds or removes the link on the other.
-  // Only many-to-many pairs with a different name on each side (Related Notes <-> Task Board Item);
-  // Sub-task <-> Parent task has its own rules (one parent, Completed Tasks) and stays with the
-  // section and button actions.
+  // Pairs with a different name on each side: Related Notes <-> Task Board Item, and Sub-task <->
+  // Parent task. A page has one parent, so linking it from a new parent's Sub-task replaces its
+  // Parent task and takes it off the old parent's Sub-task list.
 
   twoWayPairs() {
     const out = new Map(); // property -> property on the other side
     for (const s of this.sections) {
-      if (!s || !s.property || !s.reverse || s.reverseSingle || sameText(s.reverse, s.property)) continue;
+      if (!s || !s.property || !s.reverse || sameText(s.reverse, s.property)) continue;
       out.set(s.property, s.reverse);
       out.set(s.reverse, s.property);
     }
+    return out;
+  }
+
+  // properties that hold one page (Parent task)
+  singleProps() {
+    const out = new Set();
+    for (const s of this.sections) if (s && s.reverse && s.reverseSingle) out.add(s.reverse);
     return out;
   }
 
@@ -8492,10 +8499,10 @@ class RelationSections {
     p.registerEvent(this.app.vault.on("delete", (file) => this.twoWay.delete(file.path)));
     p.addCommand({
       id: "repair-two-way-relations",
-      name: "Fill in missing two-way relation links (Related Notes / Task Board Item)",
+      name: "Fill in missing two-way relation links (Sub-task / Parent task, Related Notes / Task Board Item)",
       callback: async () => {
         const n = await this.repairTwoWay();
-        new obsidian.Notice(n ? `Added ${n} missing link${n === 1 ? "" : "s"}` : "Every Related Notes / Task Board Item link already has its other side");
+        new obsidian.Notice(n ? `Added ${n} missing link${n === 1 ? "" : "s"}` : "Every two-way relation link already has its other side");
       },
     });
   }
@@ -8517,6 +8524,7 @@ class RelationSections {
     const before = this.twoWay.get(file.path) || {};
     const now = this.rememberTwoWay(file);
     if (!this.editedHere(file)) return;
+    const single = this.singleProps();
     for (const [prop, other] of this.twoWayPairs()) {
       const was = before[prop] || new Set();
       const is = now[prop] || new Set();
@@ -8526,6 +8534,19 @@ class RelationSections {
         if (!(t instanceof obsidian.TFile) || t.extension !== "md") continue;
         const tfm = this.fm(t);
         if (nb.has(tfm[this.keyIn(tfm, other)], file, t)) continue;
+        if (single.has(other)) {
+          // e.g. a page added to this Sub-task list: it moves here from its old parent
+          const old = nb.linkedFiles(tfm[this.keyIn(tfm, other)], t).filter((o) => o.path !== file.path);
+          await this.app.fileManager.processFrontMatter(t, (fm) => { fm[this.keyIn(fm, other)] = [this.linkTo(file)]; });
+          for (const o of old) {
+            const ofm = this.fm(o);
+            if (!nb.has(ofm[this.keyIn(ofm, prop)], t, o)) continue;
+            await this.app.fileManager.processFrontMatter(o, (fm) => { const k = this.keyIn(fm, prop); fm[k] = nb.withoutLink(fm[k], t, o); });
+            const st = this.twoWay.get(o.path);
+            if (st && st[prop]) st[prop].delete(t.path);
+          }
+          continue;
+        }
         await this.app.fileManager.processFrontMatter(t, (fm) => { const k = this.keyIn(fm, other); fm[k] = nb.withLink(fm[k], file, t); });
       }
       for (const path of was) {
@@ -8543,6 +8564,7 @@ class RelationSections {
   async repairTwoWay() {
     const nb = this.plugin.noteButtons;
     const pairs = this.twoWayPairs();
+    const single = this.singleProps();
     let added = 0;
     for (const f of this.app.vault.getMarkdownFiles()) {
       const fm = this.fm(f);
@@ -8553,6 +8575,8 @@ class RelationSections {
           if (t.path === f.path || t.extension !== "md") continue;
           const tfm = this.fm(t);
           if (nb.has(tfm[this.keyIn(tfm, other)], f, t)) continue;
+          // a page that already has a different parent keeps it
+          if (single.has(other) && nb.linkedFiles(tfm[this.keyIn(tfm, other)], t).length) continue;
           await this.app.fileManager.processFrontMatter(t, (data) => { const kk = this.keyIn(data, other); data[kk] = nb.withLink(data[kk], f, t); });
           added++;
         }
