@@ -3820,7 +3820,8 @@ class NoteButtons {
       if (this.fresh.has(old)) {
         const t = this.fresh.get(old);
         this.fresh.delete(old);
-        if (f instanceof obsidian.TFile) this.guard(() => this.adoptFileName(f, t));
+        const sources = this.plugin.linkSourcesOf(old);
+        if (f instanceof obsidian.TFile) this.guard(() => this.adoptFileName(f, t, old, sources));
       }
     }));
     p.addCommand({
@@ -4041,8 +4042,10 @@ class NoteButtons {
     });
   }
 
-  async adoptFileName(file, defaultTitle) {
+  async adoptFileName(file, defaultTitle, oldPath, sources) {
     if (fileFitsTitle(file.basename, defaultTitle)) return;
+    // let Obsidian finish pointing links at the new name before relabeling them
+    if (oldPath && sources) await this.plugin.settleRenamedLinks(file, oldPath, sources);
     let changed = false;
     await this.app.fileManager.processFrontMatter(file, (fm) => {
       if (fm[TITLE_KEY] === defaultTitle) { fm[TITLE_KEY] = file.basename; changed = true; }
@@ -8718,7 +8721,10 @@ class RelationSections {
       }, 700));
     }));
     p.register(() => { for (const t of this.twoWayTimers.values()) window.clearTimeout(t); });
+    this.justRenamed = new Map(); // new path -> when it was renamed
     p.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      this.justRenamed.set(file.path, Date.now());
+      window.setTimeout(() => { const t = this.justRenamed.get(file.path); if (t && Date.now() - t >= 15000) this.justRenamed.delete(file.path); }, 15100);
       const st = this.twoWay.get(oldPath);
       if (st) { this.twoWay.delete(oldPath); this.twoWay.set(file.path, st); }
       for (const s of this.twoWay.values()) {
@@ -8778,10 +8784,20 @@ class RelationSections {
         }
         await this.app.fileManager.processFrontMatter(t, (fm) => { const k = this.keyIn(fm, other); fm[k] = nb.withLink(fm[k], file, t); });
       }
+      const fmNow = this.fm(file);
+      const dangling = asList(fmNow[this.keyIn(fmNow, prop)]).some((x) => typeof x === "string" && parseLink(x).linkpath && !nb.resolve(x, file));
       for (const path of was) {
         if (is.has(path)) continue;
         const t = this.app.vault.getAbstractFileByPath(path);
         if (!(t instanceof obsidian.TFile)) continue;
+        // a page renamed a moment ago whose link here hasn't caught up yet (it still names the old
+        // file) wasn't removed: keep both sides, and remember it as still linked
+        if (dangling && Date.now() - (this.justRenamed.get(path) || 0) < 15000) {
+          const st = this.twoWay.get(file.path) || {};
+          (st[prop] || (st[prop] = new Set())).add(path);
+          this.twoWay.set(file.path, st);
+          continue;
+        }
         const tfm = this.fm(t);
         if (!nb.has(tfm[this.keyIn(tfm, other)], file, t)) continue;
         await this.app.fileManager.processFrontMatter(t, (fm) => { const k = this.keyIn(fm, other); fm[k] = nb.withoutLink(fm[k], file, t); });
@@ -11091,17 +11107,56 @@ class NotionStyleKanbanPlugin extends obsidian.Plugin {
     if (!(had && titleOf(fm) === title)) {
       await this.app.fileManager.processFrontMatter(file, (f) => { f[TITLE_KEY] = title; });
     }
-    // relabel links first, while they still point at the current file name
-    await this.retitleLinks([{ file, title: title || file.basename, oldLabels }]);
-    // keep the file name close to the title, numbered only when another note already has it
+    // keep the file name close to the title, numbered only when another note already has it.
+    // Rename first and relabel after: relabeling first rewrote the parent's link just before
+    // Obsidian's own link update ran on a stale copy of it, which left the parent pointing at the
+    // old file name (and the two-way sync then dropped the sub-task's Parent task too).
     if (title && !fileFitsTitle(file.basename, title)) {
       const folder = file.parent ? file.parent.path : "";
+      const oldPath = file.path;
+      const sources = this.linkSourcesOf(oldPath);
+      let renamed = false;
       try {
         await this.app.fileManager.renameFile(file, uniqueNotePath(this.app, folder, safeFileName(title)));
+        renamed = file.path !== oldPath;
       } catch (e) {
         console.warn("Notion-style Kanban: rename failed", e);
       }
+      if (renamed) await this.settleRenamedLinks(file, oldPath, sources);
     }
+    await this.retitleLinks([{ file, title: title || file.basename, oldLabels }]);
+  }
+
+  // notes whose links lead to this path
+  linkSourcesOf(path) {
+    const resolved = this.app.metadataCache.resolvedLinks || {};
+    return Object.keys(resolved).filter((src) => src !== path && resolved[src] && resolved[src][path]);
+  }
+
+  // After a rename, wait for Obsidian to update the links in the notes that pointed at the old
+  // name. Any link it missed is pointed at the new name here, so a parent never loses a sub-task.
+  async settleRenamedLinks(file, oldPath, sources) {
+    const mc = this.app.metadataCache;
+    const live = () => sources.filter((src) => src !== file.path && this.app.vault.getFileByPath(src));
+    const pending = () => live().filter((src) => !((mc.resolvedLinks || {})[src] || {})[file.path]);
+    const wait = async (ms) => {
+      const until = Date.now() + ms;
+      while (pending().length && Date.now() < until) await new Promise((r) => window.setTimeout(r, 100));
+    };
+    await wait(3000);
+    const left = pending();
+    if (!left.length) return;
+    const oldFull = oldPath.replace(/\.md$/, "");
+    const oldBase = oldFull.split("/").pop();
+    const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`\\[\\[(${esc(oldFull)}|${esc(oldBase)})(?:\\.md)?(?=[|#\\]])`, "g");
+    const newFull = file.path.replace(/\.md$/, "");
+    for (const src of left) {
+      const f = this.app.vault.getFileByPath(src);
+      if (!f) continue;
+      await this.app.vault.process(f, (data) => data.replace(re, (m, lp) => `[[${lp === oldFull ? newFull : file.basename}`));
+    }
+    await wait(2000);
   }
 
   // Links whose label is the file name (or another old label) get the new title as their label.
