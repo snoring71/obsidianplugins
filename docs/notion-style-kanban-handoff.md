@@ -165,6 +165,8 @@ Any property holding a list of links (Completed Tasks, Parent task, Blocked byâ€
 
 0.40.0: tabs showing a base read "Base name | View name" (e.g. "RM Tasks | Overview"), like Notion, and update when the view changes.
 
+0.41.0: renaming a sub-task (title header, rename button, or a new page's file name) no longer unlinks it from its parent. The title edit now renames the file first, waits for Obsidian to update links in the notes that pointed at it (repointing any it missed), and only then relabels them; relabeling first raced Obsidian's own link update, which left the parent's Sub-task link on the old file name. The two-way sync also ignores a link that still names a page renamed in the last 15 seconds, so it never clears the sub-task's Parent task because of a link that hasn't caught up yet.
+
 ## View zoom (0.29.0)
 
 Obsidian's iPad and iPhone apps have no page zoom, so wide boards need sideways scrolling. Every `notion-kanban` and `notion-table` view has a small âˆ’ / % / + control in its bottom-right corner; tapping the percentage resets to 100%. On touch screens a two-finger pinch on the board zooms too, keeping the spot between the fingers in place. Commands: "Zoom in on / Zoom out of / Reset zoom of this board or table view".
